@@ -1,0 +1,64 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The shipped NX mod: one BepInEx plugin DLL. Blueprinter loads any embedded resource ending in .nobp from a loaded
+       plugin assembly (BundleRegistry.GetEmbeddedCandidates), so the aircraft bundle travels inside this DLL together
+       with NX code (flight control, later). Built by tools/Build-NX.ps1: dotnet build -c Release -p:NxVersion=X -p:NobpPath=Y -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- one DLL per aircraft (DEC-0144): tools/Build-NX.ps1 passes the aircraft's names (tools/nxs/aircraft.py slots) as -p:NxAssemblyName / NxResourceName / NxPluginGuid / NxPluginTitle; the defaults are NX's -->
+    <NxAssemblyName Condition="'$(NxAssemblyName)' == ''">NukeOps_NX</NxAssemblyName>
+    <NxResourceName Condition="'$(NxResourceName)' == ''">NukeOps_NX.nobp</NxResourceName>
+    <NxPluginGuid Condition="'$(NxPluginGuid)' == ''">nukeops.nx</NxPluginGuid>
+    <NxPluginTitle Condition="'$(NxPluginTitle)' == ''">Nuke Ops NX</NxPluginTitle>
+    <AssemblyName>$(NxAssemblyName)</AssemblyName>
+    <RootNamespace>NukeOps.NX</RootNamespace>
+    <NxVersion Condition="'$(NxVersion)' == ''">0.0.0</NxVersion>
+    <Version>$(NxVersion)</Version>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <GameManaged>C:/Program Files (x86)/Steam/steamapps/common/Nuclear Option/NuclearOption_Data/Managed</GameManaged>
+    <GameBepInEx>C:/Program Files (x86)/Steam/steamapps/common/Nuclear Option/BepInEx/core</GameBepInEx>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- compile-time references only; nothing from the game is copied or shipped -->
+    <Reference Include="BepInEx"><HintPath>$(GameBepInEx)/BepInEx.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(GameBepInEx)/0Harmony.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine"><HintPath>$(GameManaged)/UnityEngine.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameManaged)/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.PhysicsModule"><HintPath>$(GameManaged)/UnityEngine.PhysicsModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UI"><HintPath>$(GameManaged)/UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UIModule"><HintPath>$(GameManaged)/UnityEngine.UIModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.TextRenderingModule"><HintPath>$(GameManaged)/UnityEngine.TextRenderingModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.TextMeshPro"><HintPath>$(GameManaged)/Unity.TextMeshPro.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Mirage"><HintPath>$(GameManaged)/Mirage.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Assembly-CSharp"><HintPath>$(GameManaged)/Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- the NX flight display page logic is shared with the Unity batch preview (compiled there in the editor assembly: a runtime script in the Blueprinter project would collide with the game's Assembly-CSharp) -->
+    <Compile Include="..\NukeOpsTools\Editor\NxPfdView.cs" Link="NxPfdView.cs" />
+    <!-- Standalone NukeOps_Weapons mod (05_UNITY/NukeOpsWeaponsPlugin/NukeOps.Weapons.csproj) compiles HuntsmenWeapons.cs and Rail*.cs; exclude from aircraft DLLs to guarantee zero double-patching -->
+    <Compile Remove="HuntsmenWeapons.cs" />
+    <Compile Remove="Rail*.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(NobpPath)' != ''">
+    <!-- Blueprinter picks up resources whose name ends in .nobp -->
+    <EmbeddedResource Include="$(NobpPath)" LogicalName="$(NxResourceName)" />
+  </ItemGroup>
+  <!-- the plugin GUID and title are attribute arguments, so they must be constants: written into a generated source file from the properties above -->
+  <Target Name="NxPluginIds" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <NxPluginIdsFile>$(IntermediateOutputPath)NxPluginIds.g.cs</NxPluginIdsFile>
+    </PropertyGroup>
+    <ItemGroup>
+      <NxPluginIdsLine Include="namespace NukeOps.NX { static class PluginIds { public const string Guid = &quot;$(NxPluginGuid)&quot;%3B public const string Title = &quot;$(NxPluginTitle)&quot;%3B } }" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(NxPluginIdsFile)" Lines="@(NxPluginIdsLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Include="$(NxPluginIdsFile)" />
+    </ItemGroup>
+  </Target>
+  <Target Name="RequireBundle" BeforeTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <Error Condition="'$(NobpPath)' == '' Or !Exists('$(NobpPath)')" Text="Release build needs -p:NobpPath=&lt;built .nobp&gt; (tools/Build-NX.ps1 passes it)" />
+  </Target>
+</Project>
+

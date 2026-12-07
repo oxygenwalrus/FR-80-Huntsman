@@ -1,0 +1,24 @@
+<Project>
+  <!-- Per-aircraft plugin features (r12a antagonist B1). tools/Build-NX.ps1 passes -p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER for an aircraft whose data files carry the features
+       (tools/nxs/aircraft.py plugin_features); they become compile symbols here, so Plugin.cs binds the setting and applies the patches only in that aircraft's DLL.
+       No NxFeatures (nx, taipan, anything without the data files) = no symbol = the DLL as it was. This file is imported after the project, so the symbols are added to the SDK's own. -->
+  <PropertyGroup Condition="'$(NxFeatures)' != ''">
+    <DefineConstants>$(DefineConstants);$(NxFeatures)</DefineConstants>
+  </PropertyGroup>
+  <!-- The BepInEx plugin version is the bundle version (production Build 1: it was a fixed 1.0.0 in every release). tools/Build-NX.ps1 passes -p:NxVersion=<x.y.z> (the csproj defaults it to 0.0.0);
+       like the plugin ids it must be a constant (an attribute argument), so it is written into a generated source file. -->
+  <Target Name="NxPluginBuildConsts" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <NxBuildConstsFile>$(IntermediateOutputPath)NxBuild.g.cs</NxBuildConstsFile>
+      <NxVersionConst>$(NxVersion)</NxVersionConst>
+      <NxVersionConst Condition="'$(NxVersionConst)' == ''">0.0.0</NxVersionConst>
+    </PropertyGroup>
+    <ItemGroup>
+      <NxBuildConstsLine Include="namespace NukeOps.NX { static class PluginBuild { public const string Version = &quot;$(NxVersionConst)&quot;%3B } }" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(NxBuildConstsFile)" Lines="@(NxBuildConstsLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Include="$(NxBuildConstsFile)" />
+    </ItemGroup>
+  </Target>
+</Project>

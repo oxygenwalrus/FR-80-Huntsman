@@ -1,0 +1,43 @@
+Assets licence: Creative Commons Attribution 4.0 International (CC BY 4.0)
+
+Copyright (c) 2026 Nomad
+
+This licence covers the art in this repository and in the released mod that the
+author made: the aircraft model and meshes, parts, textures and liveries, and
+cockpit and HUD artwork (model/, liveries/ and the aircraft bundle). Code is
+under LICENSE (MIT).
+
+You are free to share (copy and redistribute the material in any medium or
+format) and adapt (remix, transform and build upon it) for any purpose, even
+commercially, under these terms: give appropriate credit, provide a link to the
+licence, and indicate if changes were made. You may do so in any reasonable
+manner, but not in any way that suggests the licensor endorses you or your use.
+No additional restrictions: you may not apply legal terms or technological
+measures that legally restrict others from doing anything the licence permits.
+
+Full legal code: https://creativecommons.org/licenses/by/4.0/legalcode
+(The legal code at that address governs; this file is the notice and the
+third-party section below.)
+
+--------------------------------------------------------------------------
+Third-party material (not covered by the grant above)
+--------------------------------------------------------------------------
+
+1. The game. Nuclear Option and its files belong to their owners. No game mesh,
+   texture or code is part of this project. The mod loads into the game through
+   the Blueprinter modding framework (by its own author), a separate download
+   with its own terms. The game's own assets are referenced by name only.
+
+2. Meshy-generated parts. Some parts started as models generated with the Meshy
+   service (https://www.meshy.ai) and were then rebuilt, fitted and textured:
+   the engine fan, turbine and body, the belly laser turret head, the gear legs
+   and the EOTS housing. All were generated on a Meshy Pro (premium) plan.
+   Under Meshy's Terms of Use a premium-plan user owns the assets they create,
+   so these parts are covered by the CC BY 4.0 grant above.
+
+3. Other mods. Store and weapon ids of other mods (for example the Aryx Weapon
+   Pack) appear as references only: names the mod looks up when that other mod
+   is installed. None of their meshes, textures, code or files is included.
+
+4. Reference photographs and drawings of real aircraft were used as visual
+   references only: never traced, never redistributed.

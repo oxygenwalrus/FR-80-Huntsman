@@ -1,0 +1,103 @@
+using System;
+using BepInEx;
+using BepInEx.Configuration;
+using BepInEx.Logging;
+
+// Per-aircraft features (r12a antagonist B1). The plugin source is shared by every aircraft's DLL; tools/Build-NX.ps1 compiles a feature in only for an aircraft that has its data file
+// (tools/nxs/aircraft.py plugin_features -> -p:NxFeatures, read by Directory.Build.targets): NXF_HADES (Data/nx_hades_<airframe>.json) and NXF_HOOKCOVER (a `cover` block in
+// Data/nx_tailhook_<airframe>.json). Without the define the setting is not bound (no config entry, nothing in the player's settings list) and the feature's patches are not applied; the
+// assembly then carries no nx.feature.* tag, which tools/nxs/hades_gate.py and tailhook_cover_gate.py read from the DLL beside the bundle.
+#if NXF_HADES
+[assembly: System.Reflection.AssemblyMetadata("nx.feature.hades", "1")]
+#endif
+#if NXF_HOOKCOVER
+[assembly: System.Reflection.AssemblyMetadata("nx.feature.tailhook_cover", "1")]
+#endif
+
+namespace NukeOps.NX
+{
+    // Nuke-Ops NX mod entry point. Carries the NX aircraft bundle as an embedded resource (Blueprinter loads it) and,
+    // later, the NX flight-control system. Patches: Aircraft.Awake postfix adds the LEVCON AoA schedule to NX (LevconSchedule.cs);
+    // Aircraft.Awake postfix also scales the NX afterburner flame length (ExhaustPlume.cs); TacScreen.Initialize postfix drives the NX tac screen's fuel tank view and alert text (CockpitScreens.cs).
+    [BepInPlugin(Guid, PluginIds.Title, PluginVersion)]
+    [BepInDependency("com.nikkorap.blueprinter", BepInDependency.DependencyFlags.HardDependency)]
+    public sealed class Plugin : BaseUnityPlugin
+    {
+        public const string Guid = PluginIds.Guid;      // MSBuild NxPluginGuid (NukeOps.NX.csproj): nukeops.nx for NX, one per aircraft (DEC-0144)
+        public const string PluginVersion = PluginBuild.Version;    // the bundle version x.y.z of this build (tools/Build-NX.ps1 -Version; Directory.Build.targets writes PluginBuild), what BepInEx lists and orders by
+        internal static ManualLogSource Log;
+#if NXF_HADES
+        internal static ConfigEntry<bool> HadesAuto;    // Hades Missiles Defence automatic mode (HadesDefence.cs): BepInEx setting, default on, read live; bound only in a DLL built with NXF_HADES
+        internal static ConfigEntry<bool> HadesAutoMp;  // the same in multiplayer sessions: default off, read live; bound only in a DLL built with NXF_HADES
+#else
+        internal static ConfigEntry<bool> HadesAuto => null;     // this aircraft's DLL has no Hades: never bound (HadesDefence.On then reads "on", and nothing applies it)
+        internal static ConfigEntry<bool> HadesAutoMp => null;   // likewise: no second setting without the feature
+#endif
+
+        // Each Apply is guarded on its own (production Build 1, audit 3.2): a patch step that throws (a game type that changed, a TypeLoad when a method is compiled) is logged and only that feature is off;
+        // Awake goes on, so the later patches and the Hades setting are still made and BepInEx does not mark the plugin failed.
+        static void Guard(string what, Action apply)
+        {
+            try { apply(); }
+            catch (Exception e) { Log.LogError($"{what}: patch step failed, that feature is off ({e.GetType().Name}: {e.Message})"); }
+        }
+
+        // The Harmony id is this DLL's own plugin GUID (nukeops.<aircraft>, one per DLL), so two of our DLLs never share a patch owner; and every feature acts only on the aircraft this DLL ships (NxOwn.cs),
+        // so DLLs of two aircraft installed together do not attach anything twice. Other DLLs of ours that BepInEx has already loaded are listed (a second DLL of the SAME aircraft carries the same GUID:
+        // BepInEx keeps one and skips the other).
+        static void LogOtherNukeOpsDlls()
+        {
+            try
+            {
+                var others = new System.Collections.Generic.List<string>();
+                foreach (var kv in BepInEx.Bootstrap.Chainloader.PluginInfos)
+                    if (kv.Key != Guid && kv.Key.StartsWith("nukeops.", StringComparison.Ordinal)) others.Add(kv.Key + " " + kv.Value.Metadata.Version);
+                if (others.Count > 0) Log.LogInfo($"Other Nuke Ops DLLs loaded before this one: {string.Join(", ", others)}; each acts only on its own aircraft (this one: '{NxOwn.Key}')");
+            }
+            catch (Exception e) { Log.LogWarning("Other Nuke Ops DLLs could not be listed: " + e.Message); }
+        }
+
+        void Awake()
+        {
+            Log = Logger;
+            var names = typeof(Plugin).Assembly.GetManifestResourceNames();
+            Log.LogInfo($"{PluginIds.Title} {typeof(Plugin).Assembly.GetName().Version} loaded (plugin {Guid} {PluginVersion}, acts on the aircraft '{NxOwn.Key}'); embedded bundles: {string.Join(", ", names)}");
+            LogOtherNukeOpsDlls();
+            var harmony = new HarmonyLib.Harmony(Guid);
+            Guard("LEVCON schedule", () => LevconSchedulePatch.Apply(harmony));
+            Guard("Slat schedule", () => SlatSchedulePatch.Apply(harmony));
+            Guard("Exhaust plume", () => ExhaustPlumePatch.Apply(harmony));            // NX afterburner flame length follows the afterburner amount (ExhaustPlume.cs)
+            Guard("Cockpit screens", () => CockpitScreensPatch.Apply(harmony));          // NX tac screen: fuel tank view and alert text (CockpitScreens.cs)
+            Guard("Cockpit emission", () => CockpitEmissionPatch.Apply(harmony));         // NX cockpit legends and lenses glow at night (CockpitEmission.cs)
+            Guard("Fin fold", () => FinFoldPatch.Apply(harmony));                 // Huntsmen folding tails: stand up below Mach 0.88, fold above 0.90, rudders locked while folded (FinFold.cs; no-op without FIN_Fold_*)
+            Guard("Split flap", () => SplitFlapPatch.Apply(harmony));              // Huntsmen split outer elevons: yaw only with the fins folded, airbrake at idle (SplitFlap.cs; no-op without SPLITCFG_g1)
+            Guard("Beacon strobe", () => BeaconStrobePatch.Apply(harmony));            // Huntsmen anti-collision beacons flash (BeaconStrobe.cs; no-op without NX_SensorDeck_Beacon_L and _R)
+            Guard("Sensor glass", () => SensorGlassPatch.Apply(harmony));              // Huntsmen EOTS / DAS panes shift colour with the view angle (SensorGlass.cs; no-op without SGLASS_ markers)
+            Guard("Gear lever", () => GearLeverPatch.Apply(harmony));               // Huntsmen D19 cockpit gear lever follows the landing-gear state (GearLever.cs; no-op without PIVOT_GearLever)
+            Guard("Nose steer collar", () => NoseSteerCollarPatch.Apply(harmony));   // Huntsmen: the nose torque links' collar turns with the nose wheel steering (NoseSteerCollar.cs; no-op without GEAR_Nose_SteerCollar)
+            Guard("Gear drop", () => GearDropPatch.Apply(harmony));                 // Huntsmen: a main leg breaks off when the engine part that carries it detaches (GearDrop.cs; no-op without GEARDROP.* markers)
+            Guard("Collider guard", () => ColliderGuardPatch.Apply(harmony));           // Huntsmen: own part colliders that sit 10 mm apart stop colliding (spark effect; ColliderGuard.cs; no-op without FIN_Fold_L)
+            Guard("Release sequence", () => ReleaseSequencePatch.Apply(harmony));         // Huntsmen: bay-carried stores wait for their door and get an ejector, per mount (ReleaseSequence.cs; no-op without RELEASE.* markers)
+            Guard("Bay interlock", () => BayInterlockPatch.Apply(harmony));            // Huntsmen: listed bay doors (and the stores behind them) stay shut while the gear is not locked up (BayInterlock.cs; no-op without BAYLOCK_* markers)
+            Guard("Packed stores", () => PackStores.Apply(harmony));                   // Huntsmen: bay options packed with single stores of the Aryx Weapon Pack, built at load from the pack's own store child, only when the pack is installed (PackStores.cs; no-op without PACKST.* markers)
+            Guard("Aft-CG limit", () => AftLimitPatch.Apply(harmony));                // Huntsmen: aft-CG limit as a budget on the merged loadout menu and the server's vetting (AftLimit.cs; no-op without AFTLIM.* markers)
+            Guard("Tail hook trim", () => TailHookTrim.Apply(harmony));                 // Huntsmen: the stock hook's deployed angle from the aircraft's TAILHOOK_a<deg> marker, on that hook only (TailHookTrim.cs; no-op without the marker)
+#if NXF_HOOKCOVER
+            Guard("Tail hook own ray", () => TailHookOwnRay.Apply(harmony));               // Huntsmen tail hook: its ray skips the aircraft's own colliders (TailHookOwnRay.cs; only a hook that TailHookTrim registered)
+            Guard("Tail hook cover", () => TailHookCover.Apply(harmony));                // tail-hook cover door follows the stock hook (opens first, arm waits, closes after it is stowed; TailHookCover.cs; no-op without BAY_TailHook_Door*); built only with NXF_HOOKCOVER
+#endif
+            Guard("Laser turret", () => LaserTurret.Apply(harmony));                  // Huntsmen: the belly laser turret's head follows the Laser's aim point through LASER_TurretYaw / LASER_TurretPitch (LaserTurret.cs; no-op without those pivots)
+            Guard("FCS shaper", () => FcsShaperPatch.Apply(harmony));              // Huntsmen: pitch input shaper around the stock flight-control filter (push scale, onset, alpha limit, feedforward; FcsShaper.cs; no-op without an FCSCFG_ marker)
+#if NXF_HADES
+            Guard("Hades setting", () =>
+            {
+                HadesAuto = Config.Bind(HadesDefence.Section, HadesDefence.Key, true, HadesDefence.Description);
+                HadesAuto.SettingChanged += (s, e) => HadesDefence.OnSettingChanged();
+                HadesAutoMp = Config.Bind(HadesDefence.Section, HadesDefence.KeyMp, false, HadesDefence.DescriptionMp);     // off in multiplayer unless the player turns it on (DEC-0292)
+                HadesAutoMp.SettingChanged += (s, e) => HadesDefence.OnSettingChanged();
+            });
+            Guard("Hades", () => HadesDefence.Apply(harmony));                 // Hades Missiles Defence, the laser engages missiles fired at this aircraft (HadesDefence.cs; no-op without the NXHADES marker); setting and patches only with NXF_HADES
+#endif
+        }
+    }
+}
