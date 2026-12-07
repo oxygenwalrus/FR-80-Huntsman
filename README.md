@@ -3,7 +3,7 @@
 A single-seat sixth-generation stealth fighter for **Nuclear Option**, added through the Blueprinter modding framework.
 By **Nomad**.
 
-**Release candidate 1** (version 0.4.72), built for Nuclear Option 0.34.6. This is a pre-release.
+**Release candidate 1** (version 0.4.74), built for Nuclear Option 0.34.6. This is a pre-release.
 
 ## What it adds
 
@@ -35,10 +35,8 @@ start. Section **Hades Missiles Defence**:
 
 ## Known issues in RC1
 
-- Some internal-bay missile options can clip a bay door or the engine skin on release: Heater Wide IRM-S2 x2, Heater
-  Long AAM-29 and AAM-36, Forward Bays AAM-29 x6.
-- You can see through the model from some angles around the cockpit and exhaust, and more when damaged.
-- The flare doors cut into the engine skin as they open.
+- This build has not been flight-tested in game yet.
+- Small see-through spots remain from some angles around the exhaust and on a damaged airframe.
 
 ## Model and liveries
 
@@ -63,10 +61,10 @@ The aircraft bundle is not in `src/`: it is the `NukeOps_Huntsmen.nobp` resource
 that file extracted:
 
 ```
-dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.4.72 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER"
+dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.4.74 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER"
 ```
 
-Adding `-p:SourceRevisionId=9f6997338b505b73ed7668594d80010c7fcf429c` reproduces the 0.4.72 DLL byte for byte
+Adding `-p:SourceRevisionId=d95fdd4b4f0efd9809d3388da974a758a11ee455` reproduces the 0.4.74 DLL byte for byte
 (.NET SDK 8.0.418).
 
 ## AI assistance
