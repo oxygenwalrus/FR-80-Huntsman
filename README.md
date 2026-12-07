@@ -38,8 +38,7 @@ start. Section **Hades Missiles Defence**:
 - Some internal-bay missile options can clip a bay door or the engine skin on release: Heater Wide IRM-S2 x2, Heater
   Long AAM-29 and AAM-36, Forward Bays AAM-29 x6.
 - You can see through the model from some angles around the cockpit and exhaust, and more when damaged.
-- The tail-hook cover does not fully match its opening.
-- A side door overlaps nearby skin when open.
+- The flare doors cut into the engine skin as they open.
 
 ## Model and liveries
 
