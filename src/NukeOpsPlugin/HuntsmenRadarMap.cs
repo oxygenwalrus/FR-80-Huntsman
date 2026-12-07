@@ -28,10 +28,23 @@ namespace NukeOps.NX
     //                     (radar_map.notch.flash.*: rate, faster with a missile inbound, lit share of the cycle), one clock (Time.timeSinceLevelLoad) as the threat blink
     public sealed class HuntsmenRadarMap : MonoBehaviour
     {
+        internal const string Section = "Cockpit Screens", Key = "Custom radar screen (WIP)";
+        internal const string Description = "Use the work-in-progress custom tactical radar map instead of the vanilla radar screen (off by default). Takes effect at once.";
+        static readonly List<HuntsmenRadarMap> Active = new List<HuntsmenRadarMap>();
+        internal static bool UseCustom => Plugin.CustomRadarScreen != null && Plugin.CustomRadarScreen.Value;
+        internal static void OnSettingChanged()
+        {
+            for (int i = Active.Count - 1; i >= 0; i--)
+            {
+                if (Active[i] == null) { Active.RemoveAt(i); continue; }
+                Active[i].ApplyMode();
+            }
+        }
+
         Aircraft ac;
         Dictionary<string, string> P;
         RectTransform win, mapRot, sym, notch, radarCone, rcFill, rcArc, rcRayL, rcRayR, hadesCone;
-        Transform tcam, lcam;                                            // the game's camera windows, which open centred in the radar field
+        Transform tcam, lcam, vanillaRadar, hdrRng;                      // the game's camera windows, vanilla radar disc, and custom header range label
         GameObject cue, nbox;                       // notch: the flashing line and chevrons, the banner
         Image nboxB, nboxF;
         Text ntext;
@@ -106,6 +119,8 @@ namespace NukeOps.NX
                 var m = tacScreen.gameObject.AddComponent<HuntsmenRadarMap>();
                 m.ac = ac; m.win = w; m.P = ScreenCrisp.ReadParams(root);
                 m.tcam = tacScreen.transform.Find("Canvas/TargetCam"); m.lcam = tacScreen.transform.Find("Canvas/LandingCam");
+                m.vanillaRadar = tacScreen.transform.Find("Canvas/Radar");
+                m.hdrRng = root.Find("rmap.rng");
                 m.mapRot = (RectTransform)(w.Find("MapRot") ?? w.Find("ScopeClip/MapRot"));
                 m.map = m.mapRot.Find("Map").GetComponent<Image>();
                 m.sym = (RectTransform)w.Find("Sym"); m.notch = (RectTransform)w.Find("Notch"); m.cue = m.notch.Find("Cue").gameObject; m.rose = w.Find("Rose"); m.tpl = w.Find("Templates");
@@ -173,7 +188,9 @@ namespace NukeOps.NX
                 Action<Aircraft.OnRadarWarning> rw = m.OnWarning; ac.onRadarWarning += rw; m.unsubscribe.Add(() => ac.onRadarWarning -= rw);
                 Action<Unit.JamEventArgs> jm = e => { if (e.jammingUnit != null) m.jam[e.jammingUnit] = Time.timeSinceLevelLoad; };
                 ac.onJam += jm; m.unsubscribe.Add(() => ac.onJam -= jm);
-                Plugin.Log.LogInfo($"Huntsmen radar map: window {w.sizeDelta.x}x{w.sizeDelta.y}, ring {m.ringPx} px, {m.rings.Count} rings, range steps [{string.Join(",", m.steps)}] m, keys {(m.keyDown != null ? m.kCloser + " / " + m.kWider : "none")}, {m.P.Count(kv => kv.Key.StartsWith("radar_map.", StringComparison.Ordinal))} parameters");
+                Active.Add(m);
+                m.ApplyMode();
+                Plugin.Log.LogInfo($"Huntsmen radar map: mode={(UseCustom ? "custom" : "vanilla")}, window {w.sizeDelta.x}x{w.sizeDelta.y}, ring {m.ringPx} px, {m.rings.Count} rings, range steps [{string.Join(",", m.steps)}] m, keys {(m.keyDown != null ? m.kCloser + " / " + m.kWider : "none")}, {m.P.Count(kv => kv.Key.StartsWith("radar_map.", StringComparison.Ordinal))} parameters");
             }
             catch (Exception e) { Plugin.Log.LogError("Huntsmen radar map: attach failed (window left static): " + e.Message); }
         }
@@ -202,8 +219,28 @@ namespace NukeOps.NX
             if (procTex != null) { Destroy(procTex); procTex = null; }
         }
 
+        void ApplyMode()
+        {
+            bool custom = UseCustom;
+            bool camUp = (tcam != null && tcam.gameObject.activeInHierarchy) || (lcam != null && lcam.gameObject.activeInHierarchy);
+            if (custom)
+            {
+                if (vanillaRadar != null && vanillaRadar.gameObject.activeSelf) vanillaRadar.gameObject.SetActive(false);
+                if (win != null && win.gameObject.activeSelf != !camUp) win.gameObject.SetActive(!camUp);
+                if (hdrRng != null && !hdrRng.gameObject.activeSelf) hdrRng.gameObject.SetActive(true);
+                next = 0f;
+            }
+            else
+            {
+                if (win != null && win.gameObject.activeSelf) win.gameObject.SetActive(false);
+                if (hdrRng != null && hdrRng.gameObject.activeSelf) hdrRng.gameObject.SetActive(false);
+                if (vanillaRadar != null && vanillaRadar.gameObject.activeSelf != !camUp) vanillaRadar.gameObject.SetActive(!camUp);
+            }
+        }
+
         void OnDestroy()
         {
+            Active.Remove(this);
             foreach (var u in unsubscribe) { try { u(); } catch { } }
             unsubscribe.Clear();
             FreeProcTerrain();
@@ -344,7 +381,7 @@ namespace NukeOps.NX
 
         void Update()
         {
-            if (ac == null || win == null || steps == null) return;
+            if (ac == null || win == null || steps == null || !UseCustom) return;
             // one continuous display (DEC-0401): the radar field is wider than a camera window, so the map is hidden while one is open (no cut labels beside it);
             // threat memory and the rest of this Update keep running
             bool camUp = (tcam != null && tcam.gameObject.activeInHierarchy) || (lcam != null && lcam.gameObject.activeInHierarchy);

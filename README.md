@@ -3,7 +3,7 @@
 A single-seat sixth-generation stealth fighter for **Nuclear Option**, added through the Blueprinter modding framework.
 By **Nomad**.
 
-**Release candidate 1** (version 0.4.74), built for Nuclear Option 0.34.6. This is a pre-release.
+**Release candidate 1** (version 0.4.75), built for Nuclear Option 0.34.6. This is a pre-release.
 
 ## What it adds
 
@@ -33,6 +33,12 @@ start. Section **Hades Missiles Defence**:
 | Automatic missile defence | on | The belly laser engages missiles fired at this aircraft (missiles only, no other targets). Manual use of the laser is unchanged. |
 | Automatic missile defence in multiplayer | **off** | Lets the automatic defence also work in multiplayer. Needs the setting above to be on. |
 
+Section **Cockpit Screens**:
+
+| Setting | Default | What it does |
+|---|---|---|
+| Custom radar screen (WIP) | **off** | Uses the work-in-progress custom tactical radar map instead of the vanilla radar screen. Takes effect at once. |
+
 ## Known issues in RC1
 
 - This build has not been flight-tested in game yet.
@@ -61,7 +67,7 @@ The aircraft bundle is not in `src/`: it is the `NukeOps_Huntsmen.nobp` resource
 that file extracted:
 
 ```
-dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.4.74 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER"
+dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.4.75 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER"
 ```
 
 Adding `-p:SourceRevisionId=d95fdd4b4f0efd9809d3388da974a758a11ee455` reproduces the 0.4.74 DLL byte for byte

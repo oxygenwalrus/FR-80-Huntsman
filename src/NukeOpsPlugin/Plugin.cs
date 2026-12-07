@@ -26,6 +26,7 @@ namespace NukeOps.NX
         public const string Guid = PluginIds.Guid;      // MSBuild NxPluginGuid (NukeOps.NX.csproj): nukeops.nx for NX, one per aircraft (DEC-0144)
         public const string PluginVersion = PluginBuild.Version;    // the bundle version x.y.z of this build (tools/Build-NX.ps1 -Version; Directory.Build.targets writes PluginBuild), what BepInEx lists and orders by
         internal static ManualLogSource Log;
+        internal static ConfigEntry<bool> CustomRadarScreen;    // Huntsmen WIP custom tactical radar screen (HuntsmenRadarMap.cs): BepInEx setting, default off (vanilla radar), read live
 #if NXF_HADES
         internal static ConfigEntry<bool> HadesAuto;    // Hades Missiles Defence automatic mode (HadesDefence.cs): BepInEx setting, default on, read live; bound only in a DLL built with NXF_HADES
         internal static ConfigEntry<bool> HadesAutoMp;  // the same in multiplayer sessions: default off, read live; bound only in a DLL built with NXF_HADES
@@ -67,7 +68,12 @@ namespace NukeOps.NX
             Guard("LEVCON schedule", () => LevconSchedulePatch.Apply(harmony));
             Guard("Slat schedule", () => SlatSchedulePatch.Apply(harmony));
             Guard("Exhaust plume", () => ExhaustPlumePatch.Apply(harmony));            // NX afterburner flame length follows the afterburner amount (ExhaustPlume.cs)
-            Guard("Cockpit screens", () => CockpitScreensPatch.Apply(harmony));          // NX tac screen: fuel tank view and alert text (CockpitScreens.cs)
+            Guard("Cockpit screens", () =>
+            {
+                CustomRadarScreen = Config.Bind(HuntsmenRadarMap.Section, HuntsmenRadarMap.Key, false, HuntsmenRadarMap.Description);
+                CustomRadarScreen.SettingChanged += (s, e) => HuntsmenRadarMap.OnSettingChanged();
+                CockpitScreensPatch.Apply(harmony);          // NX tac screen: fuel tank view and alert text (CockpitScreens.cs)
+            });
             Guard("Cockpit emission", () => CockpitEmissionPatch.Apply(harmony));         // NX cockpit legends and lenses glow at night (CockpitEmission.cs)
             Guard("Fin fold", () => FinFoldPatch.Apply(harmony));                 // Huntsmen folding tails: stand up below Mach 0.88, fold above 0.90, rudders locked while folded (FinFold.cs; no-op without FIN_Fold_*)
             Guard("Split flap", () => SplitFlapPatch.Apply(harmony));              // Huntsmen split outer elevons: yaw only with the fins folded, airbrake at idle (SplitFlap.cs; no-op without SPLITCFG_g1)
