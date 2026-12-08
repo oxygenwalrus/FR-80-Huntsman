@@ -66,10 +66,10 @@ namespace NukeOps.NX
     {
         public const float NotClosing = float.PositiveInfinity;
 
-        // May the automatic mode run at all? (director 2026-11-15: a setting, default on; DEC-0292 2026-11-16: "Off in multiplayer")
-        //   the first setting ("Automatic missile defence") decides everywhere and wins: off = off in every session;
-        //   in a multiplayer session (GameManager.gameState == Multiplayer) it also needs the second setting ("... in multiplayer", default off); single player needs nothing more.
-        public static bool AutoAllowed(bool setting, bool multiplayerSession, bool multiplayerSetting) => setting && (!multiplayerSession || multiplayerSetting);
+        // May the automatic mode run at all? (director 2026-11-15: a setting, default on; DEC-0300 b 2026-12-08: never in multiplayer)
+        //   the setting ("Automatic missile defence") off = off in every session; in a multiplayer session (GameManager.gameState == Multiplayer) it is always off:
+        //   the mod registry (NOMNOM policy 4) only accepts automatic countermeasures that the host controls, and this mod has no host control.
+        public static bool AutoAllowed(bool setting, bool multiplayerSession) => setting && !multiplayerSession;
 
         public static bool InLimits(in HadesCandidate c, in HadesLimits l)
         {

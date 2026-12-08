@@ -3,7 +3,7 @@
 A single-seat sixth-generation stealth fighter for **Nuclear Option**, added through the Blueprinter modding framework.
 By **Nomad**.
 
-**Release candidate 1** (version 0.4.75), built for Nuclear Option 0.34.6. This is a pre-release.
+**Release candidate 1** (version 0.4.76), built for Nuclear Option 0.34.6. This is a pre-release.
 
 ## What it adds
 
@@ -30,8 +30,7 @@ start. Section **Hades Missiles Defence**:
 
 | Setting | Default | What it does |
 |---|---|---|
-| Automatic missile defence | on | The belly laser engages missiles fired at this aircraft (missiles only, no other targets). Manual use of the laser is unchanged. |
-| Automatic missile defence in multiplayer | **off** | Lets the automatic defence also work in multiplayer. Needs the setting above to be on. |
+| Automatic missile defence | on | The belly laser engages missiles fired at this aircraft (missiles only, no other targets). **Single player only:** it never runs in multiplayer. Manual use of the laser is unchanged. |
 
 Section **Cockpit Screens**:
 
@@ -41,7 +40,7 @@ Section **Cockpit Screens**:
 
 ## Known issues in RC1
 
-- Version 0.4.75 has not been flight-tested in game yet (0.4.74, the current download, has).
+- Version 0.4.76 has not been flight-tested in game yet.
 - Small see-through spots remain from some angles around the exhaust and on a damaged airframe.
 
 ## Model and liveries
@@ -67,10 +66,10 @@ The aircraft bundle is not in `src/`: it is the `NukeOps_Huntsmen.nobp` resource
 that file extracted:
 
 ```
-dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.4.75 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER"
+dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.4.76 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER"
 ```
 
-Adding `-p:SourceRevisionId=d95fdd4b4f0efd9809d3388da974a758a11ee455` reproduces the 0.4.74 DLL byte for byte
+Adding `-p:SourceRevisionId=19f82520b3cf5195cd374381a66bee03b76c6942` reproduces the 0.4.76 DLL byte for byte
 (.NET SDK 8.0.418).
 
 ## AI assistance

@@ -29,10 +29,8 @@ namespace NukeOps.NX
         internal static ConfigEntry<bool> CustomRadarScreen;    // Huntsmen WIP custom tactical radar screen (HuntsmenRadarMap.cs): BepInEx setting, default off (vanilla radar), read live
 #if NXF_HADES
         internal static ConfigEntry<bool> HadesAuto;    // Hades Missiles Defence automatic mode (HadesDefence.cs): BepInEx setting, default on, read live; bound only in a DLL built with NXF_HADES
-        internal static ConfigEntry<bool> HadesAutoMp;  // the same in multiplayer sessions: default off, read live; bound only in a DLL built with NXF_HADES
 #else
         internal static ConfigEntry<bool> HadesAuto => null;     // this aircraft's DLL has no Hades: never bound (HadesDefence.On then reads "on", and nothing applies it)
-        internal static ConfigEntry<bool> HadesAutoMp => null;   // likewise: no second setting without the feature
 #endif
 
         // Each Apply is guarded on its own (production Build 1, audit 3.2): a patch step that throws (a game type that changed, a TypeLoad when a method is compiled) is logged and only that feature is off;
@@ -99,8 +97,6 @@ namespace NukeOps.NX
             {
                 HadesAuto = Config.Bind(HadesDefence.Section, HadesDefence.Key, true, HadesDefence.Description);
                 HadesAuto.SettingChanged += (s, e) => HadesDefence.OnSettingChanged();
-                HadesAutoMp = Config.Bind(HadesDefence.Section, HadesDefence.KeyMp, false, HadesDefence.DescriptionMp);     // off in multiplayer unless the player turns it on (DEC-0292)
-                HadesAutoMp.SettingChanged += (s, e) => HadesDefence.OnSettingChanged();
             });
             Guard("Hades", () => HadesDefence.Apply(harmony));                 // Hades Missiles Defence, the laser engages missiles fired at this aircraft (HadesDefence.cs; no-op without the NXHADES marker); setting and patches only with NXF_HADES
 #endif

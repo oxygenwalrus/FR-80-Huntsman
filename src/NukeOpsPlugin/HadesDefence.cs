@@ -37,10 +37,7 @@ namespace NukeOps.NX
         // The BepInEx setting's identity (section, key) is a settings key, like a JsonKey: it must not change with a spelling change of the name, or players lose their choice.
         // tools/nxs/hades_gate.py checks the section against the data file's name.
         internal const string Section = "Hades Missiles Defence", Key = "Automatic missile defence";
-        internal const string Description = "The belly laser automatically engages missiles fired at this aircraft (missiles only, never other targets). Manual use of the laser is unchanged. Untick to turn the automatic mode off; takes effect at once.";
-        // The second setting (DEC-0292, the director 2026-11-16: "Off in multiplayer"): the same section, default off, read live. Single player is untouched by it.
-        internal const string KeyMp = "Automatic missile defence in multiplayer";
-        internal const string DescriptionMp = "Lets the automatic missile defence work in multiplayer sessions too (off by default; single player is not affected). Needs the setting above to be on as well; takes effect at once.";
+        internal const string Description = "The belly laser automatically engages missiles fired at this aircraft (missiles only, never other targets). Manual use of the laser is unchanged. Single player only: never runs in multiplayer. Untick to turn the automatic mode off; takes effect at once.";
         internal const string MarkerName = "NXHADES";
 
         internal static readonly Dictionary<Aircraft, HadesDefenceDriver> ByAircraft = new Dictionary<Aircraft, HadesDefenceDriver>();
@@ -53,8 +50,8 @@ namespace NukeOps.NX
         // also runs a host (SocketType.Offline) but with GameState.SinglePlayer, so it is never "multiplayer". A static property read: no reflection, no allocation.
         internal static bool Multiplayer => GameManager.gameState == GameState.Multiplayer;
 
-        // the rule (HadesRules.AutoAllowed): the first setting wins everywhere; in multiplayer the second one must be on as well. Without the feature both are null: nothing applies anyway.
-        internal static bool On => HadesRules.AutoAllowed(Plugin.HadesAuto == null || Plugin.HadesAuto.Value, Multiplayer, Plugin.HadesAutoMp != null && Plugin.HadesAutoMp.Value);
+        // the rule (HadesRules.AutoAllowed): the setting, and never in a multiplayer session. Without the feature the setting is null: nothing applies anyway.
+        internal static bool On => HadesRules.AutoAllowed(Plugin.HadesAuto == null || Plugin.HadesAuto.Value, Multiplayer);
 
         // Aircraft.SetStationTargets(byte, ReadOnlySpan<PersistentID>): the game's span type lives in the game's own mscorlib, which this netstandard plugin cannot name, so a
         // small bridge is emitted ONCE at load (new ReadOnlySpan<PersistentID>(pointer, count) then the call); every later call is a plain delegate call (no reflection per frame)

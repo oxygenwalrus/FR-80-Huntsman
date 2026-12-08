@@ -490,7 +490,7 @@ namespace NukeOps.NX
             var tgt = wst != null ? wst.GetStationTarget() : null;
             if (tgt != null && !tgt.disabled && tpl.Find("T_tgt") != null)
             {
-                Vector3 tp3 = tgt.GlobalPosition().AsVector3();
+                HuntsmenContacts.Current(ac, tgt, out Vector3 tp3);
                 Vector2 tp = ToWin(tp3);
                 if ((tp - c).magnitude > ringPx) tp = c + (tp - c).normalized * ringPx;
                 var tr = (RectTransform)Take("T_tgt").transform;
@@ -659,7 +659,7 @@ namespace NukeOps.NX
                 float s = px * (it.um.unit.definition != null ? it.um.unit.definition.mapIconSize : 1f) * (it.isAir ? airScale : gndScale);
                 r.sizeDelta = new Vector2(s, s);
                 Put(r, it.p);
-                r.localRotation = it.um.unit.definition != null && it.um.unit.definition.mapOrient ? Quaternion.Euler(0f, 0f, hdg - Heading(it.um.unit.transform)) : Quaternion.identity;
+                r.localRotation = it.um.unit.definition != null && it.um.unit.definition.mapOrient ? Quaternion.Euler(0f, 0f, hdg - HuntsmenContacts.Heading(it.um.unit, HuntsmenContacts.Current(ac, it.um.unit, out _), Heading(it.um.unit.transform), hdg)) : Quaternion.identity;
                 n++;
             }
         }

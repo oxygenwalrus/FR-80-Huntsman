@@ -323,7 +323,7 @@ namespace NukeOps.NX
             bool isAir = true;
             if (pdt != null)
             {
-                Vector3 tp3 = pdt.GlobalPosition().AsVector3();
+                bool seen = HuntsmenContacts.Current(ac, pdt, out Vector3 tp3);        // a contact no longer observed: last known position, no speed / aspect / closure
                 Vector3 los = tp3 - g0;
                 distM = los.magnitude;
                 isAir = (pdt is Aircraft) || (pdt is Missile) || (tp3.y > F("ag_alt_m"));
@@ -381,29 +381,30 @@ namespace NukeOps.NX
                 }
 
                 float tMach = pdt.speed / Mathf.Max(LevelInfo.GetSpeedOfSound(tp3.y), 1f);
-                int mKey = Mathf.RoundToInt(tMach / (1f - F("scope.fit_frac"))); // 0.1 Mach resolution using 1 - 0.9 = 0.1!
-                if (mKey != lastMachKey) { lastMachKey = mKey; Set("cp.mach", "M" + tMach.ToString("0.0", CultureInfo.InvariantCulture)); }
+                int mKey = seen ? Mathf.RoundToInt(tMach / (1f - F("scope.fit_frac"))) : -1; // 0.1 Mach resolution using 1 - 0.9 = 0.1!
+                if (mKey != lastMachKey) { lastMachKey = mKey; Set("cp.mach", seen ? "M" + tMach.ToString("0.0", CultureInfo.InvariantCulture) : ""); }
 
                 Vector3 losDir = distM > 1f ? los / distM : ac.transform.forward;
-                Vector3 tv3 = pdt.rb != null ? pdt.rb.velocity : pdt.transform.forward * pdt.speed;
+                Vector3 tv3 = !seen ? Vector3.zero : pdt.rb != null ? pdt.rb.velocity : pdt.transform.forward * pdt.speed;
                 float vcMps = Vector3.Dot(v0 - tv3, losDir);
                 float vcDisp = vcMps * (imp ? F("scope.kt_per_mps") : F("scope.kmh_per_mps"));
-                int vcKey = Mathf.RoundToInt(vcMps / 2f) * 2 + imp1;
+                int vcKey = seen ? Mathf.RoundToInt(vcMps / 2f) * 2 + imp1 : int.MaxValue;
                 if (vcKey != lastVcKey)
                 {
                     lastVcKey = vcKey;
-                    Set("cp.vc", Mathf.RoundToInt(vcDisp).ToString("+0;-0;0", CultureInfo.InvariantCulture));
+                    Set("cp.vc", seen ? Mathf.RoundToInt(vcDisp).ToString("+0;-0;0", CultureInfo.InvariantCulture) : "");
                 }
 
                 Vector3 tDir = tv3.sqrMagnitude > 1f ? tv3.normalized : pdt.transform.forward;
-                float aspectDot = Vector3.Dot(tDir, -losDir);
+                float aspectDot = seen ? Vector3.Dot(tDir, -losDir) : 0f;
                 float aspCos = F("header.telem.aspect_cos");
-                int aspIdx = aspectDot > aspCos ? 0 : (aspectDot < -aspCos ? 2 : 1);
+                int aspIdx = !seen ? -1 : aspectDot > aspCos ? 0 : (aspectDot < -aspCos ? 2 : 1);
                 if (aspIdx != lastAsp)
                 {
                     lastAsp = aspIdx;
                     string ak = aspIdx == 0 ? "hot" : (aspIdx == 2 ? "cld" : "flk");
-                    Set("cp.asp", S("header.telem." + ak + "_word"), Col("header.telem." + ak + "_colour"));
+                    if (aspIdx < 0) Set("cp.asp", "");
+                    else Set("cp.asp", S("header.telem." + ak + "_word"), Col("header.telem." + ak + "_colour"));
                 }
 
                 // DLZ Ladder & Fire Cue
@@ -609,7 +610,8 @@ namespace NukeOps.NX
             {
                 var lu = lockBuf[i];
                 if (lu == null || lu.disabled) continue;
-                Vector2 lp = ClampPlot(ToPlot(lu.GlobalPosition().AsVector3()));
+                HuntsmenContacts.Current(ac, lu, out Vector3 lk3);
+                Vector2 lp = ClampPlot(ToPlot(lk3));
                 if (wideZoomOk)
                     placedRects.Add(new Rect(lp.x, lp.y - F("tracks.alt_h"), F("tracks.alt_w") * 0.5f, F("tracks.alt_h")));
             }
@@ -622,7 +624,7 @@ namespace NukeOps.NX
                     if (um == null || um.unit == null || um.unit == ac || um.unit.disabled || um.unit is Missile || !um.gameObject.activeSelf || um.iconImage == null) continue;
                     var u = um.unit;
                     int lockIdx = lockBuf.IndexOf(u);
-                    Vector3 up3 = u.GlobalPosition().AsVector3();
+                    HuntsmenContacts.Current(ac, u, out Vector3 up3);
                     bool isAir = (u is Aircraft) || (up3.y > agAlt);
                     if (!isAir && lockIdx < 0) continue; // keep surface ground/naval clutter off scope unless locked or emitting RWR
 
@@ -657,7 +659,7 @@ namespace NukeOps.NX
                 var u = lockBuf[i];
                 if (u == null || u.disabled || drawnLocks.Contains(u)) continue;
                 drawnLocks.Add(u);
-                Vector3 up3 = u.GlobalPosition().AsVector3();
+                HuntsmenContacts.Current(ac, u, out Vector3 up3);
                 bool isAir = (u is Aircraft) || (up3.y > agAlt);
                 DrawLockedTrack(u, i, ToPlot(up3), isAir, imp);
             }
@@ -671,7 +673,8 @@ namespace NukeOps.NX
 
             Vector3 tv3 = u.rb != null ? u.rb.velocity : u.transform.forward * u.speed;
             Vector2 dir = DirToPlot(tv3);
-            if (dir.sqrMagnitude > 0f)
+            bool seen = HuntsmenContacts.Current(ac, u, out _);
+            if (seen && dir.sqrMagnitude > 0f)
             {
                 float len = Mathf.Clamp(u.speed * vScale, vMin, vMax);
                 Line("T_vec", p, p + dir.normalized * len, col);
@@ -680,7 +683,7 @@ namespace NukeOps.NX
             var r = (RectTransform)Take(kind).transform;
             if (trkSz > 0f) r.sizeDelta = new Vector2(trkSz, trkSz);
             Put(r, p);
-            if (mode == FactionMode.Enemy) r.localRotation = Quaternion.Euler(0f, 0f, hdg - Heading(u.transform));
+            if (mode == FactionMode.Enemy) r.localRotation = Quaternion.Euler(0f, 0f, hdg - HuntsmenContacts.Heading(u, seen, Heading(u.transform), hdg));
             else r.localRotation = Quaternion.identity;
             var altT = r.Find("alt").GetComponent<Text>();
             HuntsmenTextFit.Apply(altT, "cp.trk.alt", AltTag(altM, imp));
@@ -708,7 +711,7 @@ namespace NukeOps.NX
                 Color lineCol = Col(isAir ? "tracks.pdt_line_colour" : "tracks.pdt_ag_line_colour");
                 Line("T_line", c, p, lineCol);
 
-                if (isAir)
+                if (isAir && HuntsmenContacts.Current(ac, u, out _))
                 {
                     Vector3 tv3 = u.rb != null ? u.rb.velocity : u.transform.forward * u.speed;
                     Vector2 dir = DirToPlot(tv3);
