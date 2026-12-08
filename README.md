@@ -41,7 +41,6 @@ Section **Cockpit Screens**:
 
 ## Known issues in RC1
 
-- This build has not been flight-tested in game yet.
 - Small see-through spots remain from some angles around the exhaust and on a damaged airframe.
 
 ## Model and liveries
