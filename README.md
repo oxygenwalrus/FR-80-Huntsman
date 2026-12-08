@@ -41,6 +41,7 @@ Section **Cockpit Screens**:
 
 ## Known issues in RC1
 
+- Version 0.4.75 has not been flight-tested in game yet (0.4.74, the current download, has).
 - Small see-through spots remain from some angles around the exhaust and on a damaged airframe.
 
 ## Model and liveries
