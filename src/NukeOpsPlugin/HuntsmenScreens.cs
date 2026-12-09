@@ -110,6 +110,8 @@ namespace NukeOps.NX
             if (root == null) return;
             var s = tacScreen.gameObject.AddComponent<HuntsmenScreenLogic>();
             s.ac = aircraft as Aircraft; s.root = root;
+            foreach (var app in tacScreen.GetComponentsInChildren<HUDApp>(true)) if (!app.gameObject.activeInHierarchy) s.sleeping.Add(app);
+            GuardTargetCam(s.ac);
             if (s.ac == null) { Plugin.Log.LogWarning("Huntsmen screens: not an Aircraft, screens stay static"); return; }
             foreach (var t in root.GetComponentsInChildren<Transform>(true)) s.T[t.name] = t;
             foreach (var kv in s.T) { var tx = kv.Value.GetComponent<Text>(); if (tx != null && !s.TX.ContainsKey(kv.Key)) s.TX[kv.Key] = tx; }
@@ -146,7 +148,47 @@ namespace NukeOps.NX
             catch (Exception e) { Plugin.Log.LogError("Huntsmen screens: font check failed: " + e.Message); }
         }
 
-        void OnDestroy() { foreach (var u in unsubscribe) { try { u(); } catch { } } unsubscribe.Clear(); HuntsmenTextFit.Forget(root); }
+        // Restart crash (player log, two reports): the layout switches the game's vanilla gauge blocks off, but MFDAppManager still calls Initialize on every app,
+        // and an app that subscribes to ThemeManager.ThemeGroupChanged / HUDOptions.OnApplyOptions there is never woken, so Unity never runs its OnDestroy. After
+        // the aircraft is gone the handlers stay and throw on the destroyed images (SystemStatusDisplay_OnThemeGroupChanged inside GameManager.SetupGame), which
+        // aborts the mission restart. Run the OnDestroy of each such app ourselves when the tac screen goes (a second run of an unsubscribe is harmless).
+        readonly List<HUDApp> sleeping = new List<HUDApp>();
+        static void RunSleepingCleanup(List<HUDApp> apps)
+        {
+            foreach (var app in apps)
+            {
+                try
+                {
+                    if (app == null || app.gameObject.activeInHierarchy) continue;
+                    var m = app.GetType().GetMethod("OnDestroy", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly);
+                    m?.Invoke(app, null);
+                }
+                catch (Exception) { }
+            }
+            apps.Clear();
+        }
+
+        // TargetCam.TargetCam_OnDetach puts the BSOD material on targetScreenRenderer, a field the template prefab leaves empty: it threw when a part came off,
+        // cutting UnitPart.Detach's handler chain short. A hidden stand-in takes the material.
+        static void GuardTargetCam(Aircraft ac)
+        {
+            try
+            {
+                var tc = ac != null ? ac.targetCam : null;
+                if (tc == null) return;
+                var f = typeof(TargetCam).GetField("targetScreenRenderer", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                if (f == null) return;
+                if ((f.GetValue(tc) as Renderer) != null) return;
+                var go = new GameObject("NxTargetCamScreenStandIn");
+                go.transform.SetParent(tc.transform, false);
+                var r = go.AddComponent<MeshRenderer>();
+                r.enabled = false;
+                f.SetValue(tc, r);
+            }
+            catch (Exception e) { Plugin.Log.LogWarning("Huntsmen screens: target camera guard failed: " + e.Message); }
+        }
+
+        void OnDestroy() { RunSleepingCleanup(sleeping); foreach (var u in unsubscribe) { try { u(); } catch { } } unsubscribe.Clear(); HuntsmenTextFit.Forget(root); }
 
         void Bind()
         {

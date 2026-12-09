@@ -3,15 +3,16 @@
 A single-seat sixth-generation stealth fighter for **Nuclear Option**, added through the Blueprinter modding framework.
 By **Nomad**.
 
-**Release candidate 1** (version 0.4.76), built for Nuclear Option 0.34.6. This is a pre-release.
+**Release candidate 1** (version 0.4.84), built for Nuclear Option 0.34.6. This is a pre-release.
 
 ## What it adds
 
 - The FR-80 Huntsman, one seat, with its own cockpit and tactical screens.
 - Internal weapon bays and hardpoints. If the Aryx Weapon Pack is installed, its stores are offered as extra bay
   options (nothing from that pack is included here).
-- Folding tail fins, a tail hook with its cover door, landing gear, and bay doors that wait for the gear.
-- A belly laser turret.
+- Folding tail fins, a tail hook with its cover door, landing gear, and bay doors that wait for the gear. The main bay doors fold in two leaves.
+- A belly laser turret (Hades) that also defends against incoming missiles.
+- Spawns on land bases and, if the Aryx Supercarrier mod is installed, on its fixed-wing hangars (not the helicopter deck).
 - Several liveries.
 
 ## Install
@@ -40,8 +41,8 @@ Section **Cockpit Screens**:
 
 ## Known issues in RC1
 
-- Version 0.4.76 has not been flight-tested in game yet.
-- Small see-through spots remain from some angles around the exhaust and on a damaged airframe.
+- Version 0.4.84 has been flown in game. The Supercarrier spawn has not been checked.
+- Small see-through spots remain from some angles around the exhaust, around the cockpit and on a damaged airframe.
 
 ## Model and liveries
 
@@ -66,10 +67,10 @@ The aircraft bundle is not in `src/`: it is the `NukeOps_Huntsmen.nobp` resource
 that file extracted:
 
 ```
-dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.4.76 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER"
+dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.4.84 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER"
 ```
 
-Adding `-p:SourceRevisionId=19f82520b3cf5195cd374381a66bee03b76c6942` reproduces the 0.4.76 DLL byte for byte
+Adding `-p:SourceRevisionId=33e17c25dff464aab1040519ba326f757e09a251` reproduces the 0.4.84 DLL byte for byte
 (.NET SDK 8.0.418).
 
 ## AI assistance

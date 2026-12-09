@@ -41,6 +41,11 @@ namespace NukeOps.NX
         // A driver that is not running or is stuck can never leave the laser safe for good: fail open.
         public static bool HoldFire(bool fireSafety, bool podOut, bool driverAlive, bool gaveUp) => fireSafety && !podOut && driverAlive && !gaveUp;
 
+        // May the beam fire in this direction (deg off the aircraft's nose; yaw either side, elevation positive up)? The game's Laser steers anywhere inside a cone and damages
+        // the first collider on its line, the own aircraft included; the box is what the belly aperture can see (director 2026-12-09: "doesn't move to hit the aircraft").
+        public static bool BeamAllowed(float yaw, float elevation, float yawLimit, float up, float down)
+            => System.Math.Abs(yaw) <= yawLimit && elevation <= up && elevation >= -down;
+
         // how long a pod may be wanted out and still not out before the hold is dropped: three times the turn, at least 2 s
         public static float StuckLimit(float travelDeg, float rollDegPerS) => System.Math.Max(2f, 3f * travelDeg / (rollDegPerS > 0.001f ? rollDegPerS : 0.001f));
 

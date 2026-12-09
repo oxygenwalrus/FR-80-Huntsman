@@ -57,7 +57,13 @@ namespace NukeOps.NX
     static class LaserTurret
     {
         const string YawName = "LASER_TurretYaw", PitchName = "LASER_TurretPitch", RollName = "LASER_TurretRoll", StowPrefix = "LASER_TurretStow_", PodPrefix = "LASERPOD_";
+        const string ShutterName = "LASER_Shutter", ShutterPrefix = "LASERSHUTTER_";
         const string StrutCylPrefix = "LASER_StrutCyl_", StrutRodPrefix = "LASER_StrutRod_";
+
+        internal sealed class Shutter
+        {
+            public float liftM, slideM, openS;
+        }
 
         // one actuator of the hinge-down unit: the cylinder turns about its roof clevis, the rod about the unit's lug; both lie on the line between them
         internal sealed class Strut
@@ -79,14 +85,17 @@ namespace NukeOps.NX
 
         internal sealed class Rig
         {
-            public Transform root, yaw, pitch, roll;
+            public Transform root, yaw, pitch, roll, shutter;
             public Quaternion restYaw, restPitch, restRoll;   // rotations in the aircraft's frame at spawn
-            public float yawDeg, pitchDeg, rollDeg;           // current turn (pitch: positive = nose down; rollDeg: how far the pod is out, 0 = the rest pose)
+            public Vector3 restShutterPos;                    // shutter pivot position in the aircraft's frame at spawn (closed flush)
+            public float yawDeg, pitchDeg, rollDeg, shutterFrac;  // current turn / shutter progress (0 = closed, 1 = retracted into aft pocket)
             public float aimYaw, aimPitch, aimTime = -100f;   // the Laser's last aim (driver mode)
             public bool stow; public float stowYaw = 180f, stowUp = 35f;
             public Pod pod;
+            public Shutter shutterCfg;
             public Aircraft aircraft;
-            public bool Out => pod == null || rollDeg >= pod.Travel - 0.01f;
+            public bool ShutterOpen => shutterCfg == null || shutter == null || shutterFrac >= 1f - 0.0001f;
+            public bool Out => pod == null || (ShutterOpen && rollDeg >= pod.Travel - 0.01f);
             // the pod's request state (written by the driver, read by the trigger hold): the last driver step, since when the pod has been asked out and is not, and whether the hold was dropped
             public float lastStep = -100f, wantSince = -1f, refusedAt = -100f;
             public bool gaveUp, refusalLogged, wasOut, wasIn = true;
@@ -133,10 +142,10 @@ namespace NukeOps.NX
         // so the rest rotations are taken from them and the pod starts stowed. `missing` says what was searched and what exists under the old roll pivot's parent.
         internal static bool Refind(Rig rig, Aircraft ac, out string missing)
         {
-            Transform y = null, p = null, r = null;
+            Transform y = null, p = null, r = null, sh = null;
             foreach (var t in ac.GetComponentsInChildren<Transform>(true))
             {
-                if (t.name == YawName) y = t; else if (t.name == PitchName) p = t; else if (t.name == RollName) r = t;
+                if (t.name == YawName) y = t; else if (t.name == PitchName) p = t; else if (t.name == RollName) r = t; else if (t.name == ShutterName) sh = t;
             }
             if (y != null && p != null && (rig.pod == null || r != null))
             {
@@ -144,6 +153,7 @@ namespace NukeOps.NX
                 rig.yaw = y; rig.pitch = p; rig.roll = r; rig.rollParent = r != null ? r.parent : rig.rollParent;
                 rig.restYaw = inv * y.rotation; rig.restPitch = inv * p.rotation; if (r != null) rig.restRoll = inv * r.rotation;
                 rig.yawDeg = 0f; rig.pitchDeg = rig.pod != null ? rig.pod.stowPitch : 0f; rig.rollDeg = 0f;
+                if (sh != null && rig.shutterCfg != null) { rig.shutter = sh; rig.restShutterPos = ac.transform.InverseTransformPoint(sh.position); rig.shutterFrac = 0f; }
                 missing = null;
                 return true;
             }
@@ -163,7 +173,9 @@ namespace NukeOps.NX
         static readonly Dictionary<int, Rig> Rigs = new Dictionary<int, Rig>();
         // N7 (antagonist review 1): the Laser's aim point is read through a typed field reference made once, and the aircraft a Laser belongs to is looked up once per Laser (weak keys:
         // nothing is kept alive, nothing to clear when the aircraft goes), so a Laser fixed update costs two lookups and no reflection, boxing or hierarchy walk
-        static AccessTools.FieldRef<Laser, Transform> dirRef;
+        static AccessTools.FieldRef<Laser, Transform> dirRef, targetPartRef;
+        static AccessTools.FieldRef<Laser, bool> fireRef;
+        static AccessTools.FieldRef<Laser, Unit> targetRef;
         sealed class LaserOwner { public Aircraft aircraft; }
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Laser, LaserOwner> Owners = new System.Runtime.CompilerServices.ConditionalWeakTable<Laser, LaserOwner>();
         internal static Type LaserType;
@@ -177,6 +189,14 @@ namespace NukeOps.NX
             try { dirRef = AccessTools.FieldRefAccess<Laser, Transform>("directionTransform"); } catch (Exception) { dirRef = null; }
             if (fixedUpdate == null || dirRef == null) { Plugin.Log.LogWarning("Laser turret: Laser.FixedUpdate / directionTransform not found; the head stays at rest"); return; }
             harmony.Patch(fixedUpdate, postfix: new HarmonyMethod(typeof(LaserTurret), nameof(After)));
+            try
+            {
+                targetPartRef = AccessTools.FieldRefAccess<Laser, Transform>("currentTargetTransform");
+                fireRef = AccessTools.FieldRefAccess<Laser, bool>("fireCommanded");
+                targetRef = AccessTools.FieldRefAccess<Laser, Unit>("currentTarget");
+                harmony.Patch(fixedUpdate, prefix: new HarmonyMethod(typeof(LaserTurret), nameof(BeforeBeam)));
+            }
+            catch (Exception e) { Plugin.Log.LogWarning("Laser turret: the beam limit could not be installed (the beam can cross the own aircraft): " + e.Message); }
             var awake = AccessTools.Method(typeof(Aircraft), "Awake");
             if (awake != null) harmony.Patch(awake, postfix: new HarmonyMethod(typeof(LaserTurret), nameof(AfterAwake)));
             else Plugin.Log.LogWarning("Laser turret: Aircraft.Awake not found; the head is never stowed and a pod stays in");
@@ -214,17 +234,30 @@ namespace NukeOps.NX
             };
         }
 
+        // optional sliding belly shutter marker: LASERSHUTTER_L<liftM>_X<slideM>_O<openS>
+        internal static Shutter ParseShutter(string name)
+        {
+            if (name == null || !name.StartsWith(ShutterPrefix, StringComparison.Ordinal)) return null;
+            var seen = new Dictionary<char, float>();
+            foreach (var part in name.Substring(ShutterPrefix.Length).Split('_'))
+                if (part.Length >= 2 && float.TryParse(part.Substring(1), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) seen[part[0]] = v;
+            foreach (var c in "LXO") if (!seen.ContainsKey(c)) return null;
+            if (seen['X'] <= 0f || seen['O'] <= 0f) return null;
+            return new Shutter { liftM = seen['L'], slideM = seen['X'], openS = seen['O'] };
+        }
+
         static Rig Make(Aircraft ac)
         {
             int id = ac.GetInstanceID();
             if (Rigs.TryGetValue(id, out var rig)) return rig;
-            Transform y = null, p = null, r = null; string stow = null, pod = null;
+            Transform y = null, p = null, r = null, sh = null; string stow = null, pod = null, shMark = null;
             var sCyl = new Dictionary<string, Transform>(); var sRod = new Dictionary<string, Transform>();
             foreach (var t in NxOwn.Scan(ac))
             {
-                if (t.name == YawName) y = t; else if (t.name == PitchName) p = t; else if (t.name == RollName) r = t;
+                if (t.name == YawName) y = t; else if (t.name == PitchName) p = t; else if (t.name == RollName) r = t; else if (t.name == ShutterName) sh = t;
                 else if (t.name.StartsWith(StowPrefix, StringComparison.Ordinal)) stow = t.name;
                 else if (t.name.StartsWith(PodPrefix, StringComparison.Ordinal)) pod = t.name;
+                else if (t.name.StartsWith(ShutterPrefix, StringComparison.Ordinal)) shMark = t.name;
                 else if (t.name.StartsWith(StrutCylPrefix, StringComparison.Ordinal)) sCyl[t.name.Substring(StrutCylPrefix.Length)] = t;
                 else if (t.name.StartsWith(StrutRodPrefix, StringComparison.Ordinal)) sRod[t.name.Substring(StrutRodPrefix.Length)] = t;
             }
@@ -236,8 +269,14 @@ namespace NukeOps.NX
                 {
                     rig.roll = r; rig.rollParent = r.parent; rig.restRoll = inv * r.rotation; rig.pitchDeg = rig.pod.stowPitch;      // the rest pose: in, the head at its stow pitch
                     rig.struts = MakeStruts(sCyl, sRod, inv);
+                    if (sh != null && shMark != null && (rig.shutterCfg = ParseShutter(shMark)) != null)
+                    {
+                        rig.shutter = sh;
+                        rig.restShutterPos = ac.transform.InverseTransformPoint(sh.position);
+                    }
                     Plugin.Log.LogInfo($"Laser turret on {ac.name}: {(rig.pod.Travel > 179f ? "rotary pod" : "hinge-down unit")}, rests stowed; out by {rig.pod.roll} deg at {rig.pod.rollSpeed} deg/s while the laser is the selected weapon"
                                        + $"; {(rig.struts != null ? rig.struts.Count : 0)} actuator(s)"
+                                       + (rig.shutterCfg != null ? $"; sliding shutter (lift {rig.shutterCfg.liftM * 1000f:F0} mm, slide {rig.shutterCfg.slideM * 1000f:F0} mm in {rig.shutterCfg.openS:F2} s)" : "")
                                        + (rig.pod.gearUp ? " and the gear is locked up" : "") + $"; head {rig.pod.headSpeed} deg/s, +-{rig.pod.yawLimit} yaw, {rig.pod.pitchDown} down / {rig.pod.pitchUp} up, stow pitch {rig.pod.stowPitch}"
                                        + (rig.pod.fireSafety ? "; the laser is held safe until the pod is out" : ""));
                 }
@@ -311,6 +350,31 @@ namespace NukeOps.NX
         // an aircraft of another DLL or a vanilla one is treated as "no aircraft": its Laser is never looked at again (no rig, no hierarchy walk)
         static Aircraft OwnOnly(Aircraft a) => NxOwn.Is(a) ? a : null;
 
+        // The beam stays inside the pod's yaw / pitch box: outside it this step's fire command is dropped (no beam, no power drawn, no damage). Every machine, not only the
+        // simulating one: damage is dealt by the server. The aim point is worked out as Laser.FixedUpdate does it.
+        static void BeforeBeam(Laser __instance)
+        {
+            try
+            {
+                if (!fireRef(__instance)) return;
+                if (!Owners.TryGetValue(__instance, out var owner)) Owners.Add(__instance, owner = new LaserOwner { aircraft = OwnOnly(__instance.GetComponentInParent<Aircraft>()) });
+                var ac = owner.aircraft;
+                var rig = ac != null ? Make(ac) : null;
+                var dt = rig != null && rig.pod != null ? dirRef(__instance) : null;
+                if (dt == null) return;
+                var mount = __instance.transform;
+                var part = targetPartRef(__instance);
+                Vector3 aim = part != null ? part.position : mount.position + mount.forward * 20000f;
+                var target = targetRef(__instance);
+                if (target != null && ac.NetworkHQ != null && !ac.NetworkHQ.IsTargetBeingTracked(target) && ac.NetworkHQ.TryGetKnownPosition(target, out var known)) aim = known.ToLocalPosition();
+                Vector3 d = rig.root.InverseTransformDirection(aim - dt.position);
+                float yaw = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
+                float elev = Mathf.Atan2(d.y, Mathf.Sqrt(d.x * d.x + d.z * d.z)) * Mathf.Rad2Deg;
+                if (!PodRules.BeamAllowed(yaw, elev, rig.pod.yawLimit, rig.pod.pitchUp, rig.pod.pitchDown)) fireRef(__instance) = false;
+            }
+            catch (Exception e) { Plugin.Log.LogError("Laser turret: beam limit failed: " + e); }
+        }
+
         static void After(Laser __instance)
         {
             try
@@ -356,8 +420,15 @@ namespace NukeOps.NX
             var pod = rig.pod;
             float travel = pod.Travel, head = pod.headSpeed * dt;
             bool headStowed = Mathf.Abs(rig.yawDeg) < 0.01f && Mathf.Abs(rig.pitchDeg - pod.stowPitch) < 0.01f;
+            bool hasShutter = rig.shutterCfg != null && rig.shutter != null;
+            float shStep = hasShutter ? dt / Mathf.Max(rig.shutterCfg.openS, 0.01f) : 0f;
             if (want)
             {
+                if (hasShutter && rig.shutterFrac < 1f - 0.0001f)
+                {
+                    rig.shutterFrac = Mathf.MoveTowards(rig.shutterFrac, 1f, shStep);
+                    return;
+                }
                 if (rig.rollDeg < travel - 0.0001f)
                 {
                     if (headStowed) rig.rollDeg = Mathf.MoveTowards(rig.rollDeg, travel, pod.rollSpeed * dt);
@@ -366,7 +437,19 @@ namespace NukeOps.NX
                 else MoveHead(rig, aiming ? rig.aimYaw : 0f, aiming ? rig.aimPitch : 0f, head);
             }
             else if (!headStowed && rig.rollDeg >= travel - 0.0001f) MoveHead(rig, 0f, pod.stowPitch, head);
-            else rig.rollDeg = Mathf.MoveTowards(rig.rollDeg, 0f, pod.rollSpeed * dt);
+            else if (rig.rollDeg > 0.0001f) rig.rollDeg = Mathf.MoveTowards(rig.rollDeg, 0f, pod.rollSpeed * dt);
+            else if (hasShutter) rig.shutterFrac = Mathf.MoveTowards(rig.shutterFrac, 0f, shStep);
+        }
+
+        static void PoseShutter(Rig rig)
+        {
+            if (rig.shutter == null || rig.shutterCfg == null) return;
+            float f = Mathf.Clamp01(rig.shutterFrac);
+            float u = Mathf.Clamp01(f / 0.25f);
+            float v = Mathf.Clamp01((f - 0.25f) / 0.75f);
+            u = u * u * (3f - 2f * u);
+            v = v * v * (3f - 2f * v);
+            rig.shutter.position = rig.root.TransformPoint(rig.restShutterPos + new Vector3(0f, u * rig.shutterCfg.liftM, -v * rig.shutterCfg.slideM));
         }
 
         static void MoveHead(Rig rig, float yawT, float pitchT, float step)
@@ -388,6 +471,7 @@ namespace NukeOps.NX
                 rig.yaw.rotation = world * (body * ry * full * rig.restYaw);
                 rig.pitch.rotation = world * (body * ry * Quaternion.AngleAxis(rig.pitchDeg - rig.pod.stowPitch, Vector3.right) * full * rig.restPitch);
                 AimStruts(rig, world);
+                PoseShutter(rig);
                 return;
             }
             Quaternion rp = Quaternion.AngleAxis(rig.pitchDeg, Vector3.right);
@@ -446,7 +530,7 @@ namespace NukeOps.NX
                 else if (state == 1) Plugin.Log.LogInfo($"Laser pod on {aircraft.name}: out requested ({asks}); gear {aircraft.gearState}");
                 else Plugin.Log.LogInfo($"Laser pod on {aircraft.name}: stow, nothing asks for it (the laser is {(selected ? "selected" : "not selected")}, no held request, gear {aircraft.gearState})");
             }
-            bool isOut = rig.Out, isIn = rig.rollDeg <= 0.0001f;
+            bool isOut = rig.Out, isIn = rig.rollDeg <= 0.0001f && (rig.shutterCfg == null || rig.shutterFrac <= 0.0001f);
             if (isOut && !rig.wasOut) Plugin.Log.LogInfo($"Laser pod on {aircraft.name}: fully out after {(rig.wantSince >= 0f ? Time.time - rig.wantSince : 0f):F2} s; the laser is released");
             if (isIn && !rig.wasIn) Plugin.Log.LogInfo($"Laser pod on {aircraft.name}: stowed");
             rig.wasOut = isOut; rig.wasIn = isIn;
