@@ -43,7 +43,6 @@ By hand: put the DLL from the release page in its own folder under
 `<Nuclear Option>\BepInEx\plugins\com.nikkorap.blueprinter\addons\nukeops.huntsmen\`
 
 The aircraft and its weapons are inside the DLL. Keep only one copy installed, or it registers twice. To remove it, delete the folder.
-If you have the earlier separate `NukeOps_Weapons` add-on, remove it: its weapons are now inside this DLL.
 
 ## Settings
 
