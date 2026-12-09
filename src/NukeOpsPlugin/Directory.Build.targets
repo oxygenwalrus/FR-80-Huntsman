@@ -5,6 +5,10 @@
   <PropertyGroup Condition="'$(NxFeatures)' != ''">
     <DefineConstants>$(DefineConstants);$(NxFeatures)</DefineConstants>
   </PropertyGroup>
+  <!-- POD SOUNDS (RailAudio.cs, railgun only): AudioSource / AudioClip live in UnityEngine.AudioModule, which the untracked NukeOps.NX.csproj does not list; added here, only for a DLL built with NXF_RAILGUN. -->
+  <ItemGroup Condition="$(NxFeatures.Contains('NXF_RAILGUN'))">
+    <Reference Include="UnityEngine.AudioModule"><HintPath>$(GameManaged)/UnityEngine.AudioModule.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
   <!-- The BepInEx plugin version is the bundle version (production Build 1: it was a fixed 1.0.0 in every release). tools/Build-NX.ps1 passes -p:NxVersion=<x.y.z> (the csproj defaults it to 0.0.0);
        like the plugin ids it must be a constant (an attribute argument), so it is written into a generated source file. -->
   <Target Name="NxPluginBuildConsts" BeforeTargets="CoreCompile">

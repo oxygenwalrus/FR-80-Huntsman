@@ -13,6 +13,12 @@ using BepInEx.Logging;
 #if NXF_HOOKCOVER
 [assembly: System.Reflection.AssemblyMetadata("nx.feature.tailhook_cover", "1")]
 #endif
+#if NXF_HUNTSMEN_WEAPONS
+[assembly: System.Reflection.AssemblyMetadata("nx.feature.huntsmen_weapons", "1")]
+#endif
+#if NXF_RAILGUN
+[assembly: System.Reflection.AssemblyMetadata("nx.feature.railgun", "1")]
+#endif
 
 namespace NukeOps.NX
 {
@@ -31,6 +37,10 @@ namespace NukeOps.NX
         internal static ConfigEntry<bool> HadesAuto;    // Hades Missiles Defence automatic mode (HadesDefence.cs): BepInEx setting, default on, read live; bound only in a DLL built with NXF_HADES
 #else
         internal static ConfigEntry<bool> HadesAuto => null;     // this aircraft's DLL has no Hades: never bound (HadesDefence.On then reads "on", and nothing applies it)
+#endif
+#if NXF_RAILGUN
+        internal static ConfigEntry<bool> RailTrackOn;  // RAIL TRACK (RailTrack.cs, brief R6): BepInEx setting "Huntsmen Railgun / RAIL TRACK", default on, read live; bound only in a DLL built with NXF_RAILGUN
+        internal static ConfigEntry<bool> RailGimbalOn; // GIMBAL AIM (RailGimbal.cs, brief R10): BepInEx setting "Huntsmen Railgun / GIMBAL AIM", default on, read live; bound only in a DLL built with NXF_RAILGUN
 #endif
 
         // Each Apply is guarded on its own (production Build 1, audit 3.2): a patch step that throws (a game type that changed, a TypeLoad when a method is compiled) is logged and only that feature is off;
@@ -99,6 +109,18 @@ namespace NukeOps.NX
                 HadesAuto.SettingChanged += (s, e) => HadesDefence.OnSettingChanged();
             });
             Guard("Hades", () => HadesDefence.Apply(harmony));                 // Hades Missiles Defence, the laser engages missiles fired at this aircraft (HadesDefence.cs; no-op without the NXHADES marker); setting and patches only with NXF_HADES
+#endif
+#if NXF_HUNTSMEN_WEAPONS
+            Guard("Huntsmen weapons", () => HuntsmenWeapons.Apply(harmony));   // Huntsman bespoke weapons (Longspear dual-mode Mach-6, Hive+12 Darts dispenser, Dart fin swap, Shrike II 2-stage separation); built only with NXF_HUNTSMEN_WEAPONS
+#endif
+#if NXF_RAILGUN
+            Guard("Railgun pod", () => RailgunPod.Apply(harmony));             // Huntsmen Keel Railgun: pod deploys while selected (gear up), fires only out, draws the capacitor per shot (RailgunPod.cs; no-op without a RAILPOD_ marker); built only with NXF_RAILGUN
+            Guard("RAIL TRACK setting", () => RailTrackOn = Config.Bind(RailTrack.Section, RailTrack.Key, true, RailTrack.Description));    // brief R6: default on, read live; off = every round a plain gun round (stage 1)
+            Guard("RAIL TRACK", () => RailTrack.Apply(harmony));                // Huntsmen railgun stage 2: Lance / Halo lock-and-hold, steering of the stock round, HUD words (RailTrack.cs; no-op without a RAILTRK_ marker)
+            Guard("GIMBAL AIM setting", () => RailGimbalOn = Config.Bind(RailGimbal.Section, RailGimbal.Key, true, RailGimbal.Description));  // brief R10: default on, read live; off = rails straight ahead (no patch: RailgunPod attaches the driver)
+            // RAILGUN-PRESENT-HOOKS
+            Guard("AIM HUD", () => RailHud.Apply(harmony, Config));            // P2 worker A: the railgun's own aim symbology on the HUD + the RailCues surface (RailHud.cs; setting 'Huntsmen Railgun / AIM HUD', default on; no RAILHUD| marker = stock HUD only)
+            Guard("POD SOUNDS setting", () => RailAudio.Setup(Config));         // brief P2 (RailAudio.cs): BepInEx "Huntsmen Railgun / POD SOUNDS", default on, read live; off = the pod is silent
 #endif
         }
     }

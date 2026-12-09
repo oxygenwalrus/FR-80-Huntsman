@@ -36,9 +36,9 @@
   <ItemGroup>
     <!-- the NX flight display page logic is shared with the Unity batch preview (compiled there in the editor assembly: a runtime script in the Blueprinter project would collide with the game's Assembly-CSharp) -->
     <Compile Include="..\NukeOpsTools\Editor\NxPfdView.cs" Link="NxPfdView.cs" />
-    <!-- Standalone NukeOps_Weapons mod (05_UNITY/NukeOpsWeaponsPlugin/NukeOps.Weapons.csproj) compiles HuntsmenWeapons.cs and Rail*.cs; exclude from aircraft DLLs to guarantee zero double-patching -->
-    <Compile Remove="HuntsmenWeapons.cs" />
-    <Compile Remove="Rail*.cs" />
+    <!-- Standalone NukeOps_Weapons mod (05_UNITY/NukeOpsWeaponsPlugin/NukeOps.Weapons.csproj) compiles HuntsmenWeapons.cs and Rail*.cs; an aircraft DLL compiles them only when Data/nx_weapons_<airframe>.json says packaging "embedded" (NXF_HUNTSMEN_WEAPONS); never both, or the weapons patch twice -->
+    <Compile Remove="HuntsmenWeapons.cs" Condition="!$(NxFeatures.Contains('NXF_HUNTSMEN_WEAPONS'))" />
+    <Compile Remove="Rail*.cs" Condition="!$(NxFeatures.Contains('NXF_HUNTSMEN_WEAPONS'))" />
   </ItemGroup>
   <ItemGroup Condition="'$(NobpPath)' != ''">
     <!-- Blueprinter picks up resources whose name ends in .nobp -->
