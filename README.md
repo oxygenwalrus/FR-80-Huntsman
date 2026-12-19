@@ -38,7 +38,7 @@ These are part of the one DLL and appear in the loadout menu; no second mod is n
 
 Needs BepInEx 5 and [Blueprinter](https://github.com/nikkorap/NOBlueprinter-Releases/blob/main/README.md) (`com.nikkorap.blueprinter`) 2.2.0 or newer.
 
-By hand: put the DLL from the release page in its own folder under
+By hand: download `NukeOps_Huntsmen.zip` from the release page and unpack both files (the DLL and `meta.json`) into
 `<Nuclear Option>\BepInEx\plugins\com.nikkorap.blueprinter\addons\nukeops.huntsmen\`
 
 The aircraft and its weapons are inside the DLL. Keep only one copy installed, or it registers twice. To remove it, delete the folder.

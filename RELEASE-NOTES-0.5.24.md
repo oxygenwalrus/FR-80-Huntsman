@@ -2,7 +2,7 @@
 
 For Nuclear Option 0.35 · BepInEx 5 · Blueprinter 2.2.0. Everything new since [RC1 0.4.86](https://github.com/oxygenwalrus/FR-80-Huntsman/releases/tag/0.4.86).
 
-**Upgrading:** keep only one Huntsman folder in `BepInEx/plugins/com.nikkorap.blueprinter/addons/` (remove any old `nukeops.huntsmen` or `NukeOps_Huntsmen`), and keep the DLL and its `meta.json` together.
+**Install:** download `NukeOps_Huntsmen.zip` and unpack both files (the DLL and its `meta.json`) into `BepInEx/plugins/com.nikkorap.blueprinter/addons/nukeops.huntsmen/`. Keep only one Huntsman folder in `addons/` (remove any old `nukeops.huntsmen` or `NukeOps_Huntsmen` first). Manual single-player pre-release; NOMNOM may still list 0.4.86.
 
 ## Major features
 
