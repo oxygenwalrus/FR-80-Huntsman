@@ -30,7 +30,7 @@ namespace NukeOps.NX
         internal static void Start(ConfigFile config)
         {
             on = config.Bind(ArgusOptions.Main, "Auto flares and jammer", false,
-                "ARGUS drops flares against heat missiles and runs the radar jammer against radar missiles for you. The laser gets the power first. Your own button and station choice win.");
+                "Single player only. ARGUS drops flares against heat missiles and runs the radar jammer against radar missiles for you. The laser gets the power first. Your own button and station choice win.");
             if (instance != null) return;
             try
             {
@@ -65,12 +65,15 @@ namespace NukeOps.NX
 
         /// <summary>Will the automatic countermeasures beat this one? Flares held against heat, or a radar lock the jammer breaks.
         /// False when they are off: the laser then takes missiles strictly by time.</summary>
+        // NOMNOM policy 4: automatic countermeasures never run in multiplayer (the host cannot switch them off for a client).
+        static bool Allowed => on != null && on.Value && GameManager.gameState != GameState.Multiplayer;
+
         internal static bool Beats(Aircraft ac, Missile missile)
         {
             var bus = TalosBus.Local;
             if (bus != null && bus.LadderSoftKill(ac, missile, out bool soft)) return soft;
             var a = instance;
-            if (a == null || on == null || !on.Value || ac == null || ac.countermeasureManager == null) return false;
+            if (a == null || !Allowed || ac == null || ac.countermeasureManager == null) return false;
             string seeker = missile.GetSeekerType();
             if (seeker == "IR") return Loaded<FlareEjector>(ac.countermeasureManager) >= 0;
             if ((seeker != "ARH" && seeker != "SARH") || Loaded<RadarJammer>(ac.countermeasureManager) < 0) return false;
@@ -82,7 +85,7 @@ namespace NukeOps.NX
         internal static Kit Available(Aircraft ac)
         {
             var cm = ac.countermeasureManager;
-            if (cm == null || instance == null || !instance.isActiveAndEnabled || on == null || !on.Value ||
+            if (cm == null || instance == null || !instance.isActiveAndEnabled || !Allowed ||
                 !ArgusOptions.Enabled || ac.radarAlt <= AutoCmRules.MinHeight ||
                 (GameManager.playerInput != null && GameManager.playerInput.GetButton("Countermeasures"))) return default;
             int index = Loaded<FlareEjector>(cm);
@@ -96,7 +99,7 @@ namespace NukeOps.NX
         {
             var bus = TalosBus.Local;
             var ac = bus != null && bus.State.Mode != ArgusMode.Standby ? bus.Jet : null;
-            bool able = on.Value && ArgusOptions.Enabled && ac != null && !ac.disabled && ac.radarAlt > AutoCmRules.MinHeight
+            bool able = Allowed && ArgusOptions.Enabled && ac != null && !ac.disabled && ac.radarAlt > AutoCmRules.MinHeight
                 && ac.countermeasureManager != null && (!holding || ac == jet);
             bool pilot = GameManager.playerInput != null && GameManager.playerInput.GetButton("Countermeasures");
             if (!able || pilot || (!holding && ac.countermeasureTrigger))

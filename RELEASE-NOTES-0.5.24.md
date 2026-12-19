@@ -36,10 +36,10 @@ For Nuclear Option 0.35 · BepInEx 5 · Blueprinter 2.2.0. Everything new since 
 - Fuel advisories, arrival fuel estimate and landing guidance
 - Taxi chart with airport map and taxiway route, including short Inverno fields
 - Stores page showing each weapon's icon at its station
-- Optional automatic flares and jamming
+- Optional automatic flares and jamming (single player only, like every automatic defence)
 - Configurable pilot shortcuts and a Hush Alarm option
 - Four new loading screens
 - Archangel flare rejection restored for 0.35; Stratos and Sea Wraith retuned
 - Automatic HADES defence is now off by default
 
-Single-player flight-test build. Not tested in multiplayer. The spoken ARGUS voice pack is not included.
+Single-player flight-test build. Not tested in multiplayer; every automatic defence (HADES, DIRCM, ECHO, auto flares and jamming) is switched off in multiplayer. The spoken ARGUS voice pack is not included.
