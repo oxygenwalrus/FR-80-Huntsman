@@ -16,6 +16,9 @@ namespace NukeOps.NX
     sealed class SplitGate
     {
         internal FinFold fins;
+#if NXF_ARGUS
+        internal FcsShaper shaper;
+#endif
         internal readonly ControlInputs copy = new ControlInputs();
         internal ControlInputs live;
         internal bool failed;                               // set after the first exception: the surface keeps the game's own inputs, nothing is logged again
@@ -67,7 +70,7 @@ namespace NukeOps.NX
                 n++;
             }
             any |= n > 0;
-            Plugin.Log.LogInfo($"Split flap on {ac.name}: {n} surface(s), yaw only while the fin rudders are locked, airbrake at idle throttle");
+            Plugin.Log.LogInfo($"Split flap on {ac.name}: {n} surface(s), yaw with locked rudders or active post-stall blend, airbrake at idle throttle");
         }
 
         static void BeforeUpdate(ControlSurface __instance)
@@ -80,7 +83,15 @@ namespace NukeOps.NX
                 if (!ReferenceEquals(now, g.copy)) { g.live = now; inputsField.SetValue(__instance, g.copy); }     // first time (ControlSurface.Awake may run after Aircraft.Awake), or the game set it again
                 if (g.live == null) return;
                 g.copy.pitch = g.live.pitch; g.copy.roll = g.live.roll; g.copy.throttle = g.live.throttle; g.copy.brake = g.live.brake; g.copy.customAxis1 = g.live.customAxis1;
-                g.copy.yaw = g.fins != null && g.fins.RuddersLocked ? g.live.yaw : 0f;
+                float authority = g.fins != null && g.fins.RuddersLocked ? 1f : 0f;
+#if NXF_ARGUS
+                if (g.fins != null && authority == 0)
+                {
+                    if (g.shaper == null) g.shaper = g.fins.GetComponent<FcsShaper>();
+                    if (g.shaper != null && !g.shaper.failed) authority = g.shaper.Handling?.Split ?? 0;
+                }
+#endif
+                g.copy.yaw = g.live.yaw * authority;
             }
             catch (Exception e)
             {

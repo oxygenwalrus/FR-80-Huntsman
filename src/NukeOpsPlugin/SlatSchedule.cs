@@ -135,13 +135,53 @@ namespace NukeOps.NX
             var s = aircraft.gameObject.AddComponent<SlatSchedule>();
             s.rb = aircraft.GetComponent<Rigidbody>();
             s.slats = slatList.ToArray();
+#if NXF_ARGUS
+            s.owner = aircraft as Aircraft;
+            foreach (var side in SlatSides)
+                foreach (var name in new[] { "NX_Elevon_Inner_", "NX_Elevon_Outer_", "NX_Tiperon_" })
+                    if (byName.TryGetValue(name + side,out var t) && t.TryGetComponent<AeroPart>(out var part))
+                        s.trailing.Add(part);
+#endif
             s.liftParts = liftList.ToArray();
             Plugin.Log.LogInfo($"Slat schedule on {aircraft.name}: {s.slats.Length} slats (0..{MaxSlatDeg} deg, <={SpeedDeployed}..{SpeedRetracted} m/s + AoA {AoAStartDeg}..{AoAStartDeg + AoASpanDeg} deg)");
         }
 
+#if NXF_ARGUS
+        FcsShaper shaper;
+        float vortex;
+        Aircraft owner;
+        readonly List<AeroPart> trailing = new List<AeroPart>();
+        void SlideLoad(float demand)
+        {
+            if (owner == null || demand <= 0 || rb.isKinematic) return;
+            // Extra normal load on the deflected trailing surfaces during the slide.
+            // Use actual surface locations, their live areas and local air density.
+            float q = Mathf.Min(10500, .5f * owner.airDensity * rb.velocity.sqrMagnitude);
+            float gain = 2.1f * Mathf.InverseLerp(8, 5, shaper.Handling.G);
+            foreach (var surface in trailing)
+            {
+                if (surface == null || surface.IsDetached()) continue;
+                Vector3 at = surface.transform.position;
+                if ((at - rb.worldCenterOfMass).sqrMagnitude > 225) continue;
+                float load = q * surface.GetWingArea() * demand * gain;
+                // Lift is normal to each surface's local airflow. A body-down
+                // force alone would add energy as the angle of attack increases.
+                Vector3 flow = rb.GetPointVelocity(at);
+                Vector3 normal = Vector3.ProjectOnPlane(-transform.up, flow);
+                if (normal.sqrMagnitude > .04f)
+                    rb.AddForceAtPosition(normal.normalized * load, at);
+            }
+        }
+#endif
         void FixedUpdate()
         {
             if (rb == null) return;
+            float rate = 1;
+#if NXF_ARGUS
+            if (shaper == null) shaper = GetComponent<FcsShaper>();
+            var law = shaper != null && !shaper.failed ? shaper.Handling : null;
+            rate = law?.Rate ?? 1;
+#endif
             var v = rb.velocity;
             float speed = v.magnitude;
             float speedFrac = Mathf.Clamp01(1f - Mathf.Max(speed - SpeedDeployed, 0f) / (SpeedRetracted - SpeedDeployed));
@@ -158,8 +198,15 @@ namespace NukeOps.NX
             }
 
             float target = Mathf.Clamp01(Mathf.Max(speedFrac, aoaFrac));
-            if (Mathf.Abs(target - frac) <= 0.0005f && frac == target) return;
-            frac = Mathf.MoveTowards(frac, target, RatePerSec * Time.fixedDeltaTime);
+            bool steady = frac == target;
+#if NXF_ARGUS
+            float demand = law?.LiftDemand ?? 0;
+            vortex = Mathf.MoveTowards(vortex, demand, rate * Time.fixedDeltaTime * (demand > vortex ? 3 : 5));
+            if (law != null && demand > 0 && law.Alpha < law.MaxAlpha)
+                SlideLoad(Mathf.Min(vortex, demand));
+#endif
+            if (steady) return;
+            frac = Mathf.MoveTowards(frac, target, RatePerSec * rate * Time.fixedDeltaTime);
 
             float slatAngle = frac * MaxSlatDeg;
             for (int i = 0; i < slats.Length; i++)

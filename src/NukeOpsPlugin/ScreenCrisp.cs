@@ -52,10 +52,16 @@ namespace NukeOps.NX
             try
             {
                 if (tacScreen == null || tacScreen.GetComponent<ScreenCrisp>() != null) return;
+                if (own != null && own.name == "NxHuntsmen" && aircraft is Aircraft pilotAircraft
+#if NXF_ARGUS
+                    && Plugin.StartupChecks != null && Plugin.StartupChecks.Value
+#endif
+                    )
+                    HuntsmenStartup.Attach(own, pilotAircraft);
                 var p = ReadParams(own);
                 if (!TryF(p, "render.supersample", out var ssF)) return;                    // no render parameters: vanilla rendering
                 TryF(p, "render.mipmaps", out var mipF); TryF(p, "render.aniso", out var aniso); TryF(p, "render.mip_bias", out var bias); TryF(p, "render.msaa", out var msaa);
-                int ss = Mathf.RoundToInt(ssF);
+                float ss = Mathf.RoundToInt(ssF);
                 bool mips = mipF != 0f;
                 Camera cam = null;
                 foreach (var c in tacScreen.GetComponentsInChildren<Camera>(true)) if (c.targetTexture != null) { cam = c; break; }
@@ -74,8 +80,16 @@ namespace NukeOps.NX
                             if (mats[i] != null && mats[i].HasProperty(EmissionMapId) && mats[i].GetTexture(EmissionMapId) == vanilla) glass.Add((r, i));
                     }
                 if (glass.Count == 0) { Plugin.Log.LogWarning("Screen crisp: no screen glass shows the tac-screen texture; vanilla rendering"); return; }
+                // Keep the offscreen target inside the main camera allocation on Unity 6.
+                // Larger buffers corrupt the volumetric cloud pass at low resolutions.
+                if (NxOwn.Key == "huntsmen" && Application.unityVersion.StartsWith("6000.",StringComparison.Ordinal))
+                {
+                    float fit = Mathf.Min((float)Screen.width / vanilla.width,(float)Screen.height / vanilla.height);
+                    ss = Mathf.Min(ss,Mathf.Floor(fit*4f)*.25f);
+                    if (ss <= 1f) return;
+                }
                 var desc = vanilla.descriptor;
-                desc.width = vanilla.width * ss; desc.height = vanilla.height * ss;
+                desc.width = Mathf.RoundToInt(vanilla.width * ss); desc.height = Mathf.RoundToInt(vanilla.height * ss);
                 desc.useMipMap = mips; desc.autoGenerateMips = mips;
                 if (msaa >= 1f) desc.msaaSamples = Mathf.RoundToInt(msaa);
                 var rt = new RenderTexture(desc)

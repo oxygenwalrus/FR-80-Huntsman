@@ -90,6 +90,7 @@ namespace NukeOps.NX
             public Vector3 restShutterPos;                    // shutter pivot position in the aircraft's frame at spawn (closed flush)
             public float yawDeg, pitchDeg, rollDeg, shutterFrac;  // current turn / shutter progress (0 = closed, 1 = retracted into aft pocket)
             public float aimYaw, aimPitch, aimTime = -100f;   // the Laser's last aim (driver mode)
+            public Laser firing; public float firingTime = -100f;   // the mount carries two Lasers (steady and pulse): while one fires, the other does not steer the head
             public bool stow; public float stowYaw = 180f, stowUp = 35f;
             public Pod pod;
             public Shutter shutterCfg;
@@ -103,8 +104,8 @@ namespace NukeOps.NX
             public int logState;
             public Transform rollParent;                    // the roll pivot's parent at spawn: where to look (and what to list) when the pivots are lost
             public LaserTurretDriver driver;
-            public bool inactiveLogged;
-            public List<Strut> struts;                      // the hinge-down unit's actuators (null: none)
+            public bool inactiveLogged, selfHitLogged;
+            public List<Strut> struts;                     // the hinge-down unit's actuators (null: none)
         }
 
         // the actuators found under the aircraft (pairs LASER_StrutCyl_<s> / LASER_StrutRod_<s>); a half pair is left alone
@@ -176,6 +177,7 @@ namespace NukeOps.NX
         static AccessTools.FieldRef<Laser, Transform> dirRef, targetPartRef;
         static AccessTools.FieldRef<Laser, bool> fireRef;
         static AccessTools.FieldRef<Laser, Unit> targetRef;
+        static AccessTools.FieldRef<Laser, Renderer> beamRef;
         sealed class LaserOwner { public Aircraft aircraft; }
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Laser, LaserOwner> Owners = new System.Runtime.CompilerServices.ConditionalWeakTable<Laser, LaserOwner>();
         internal static Type LaserType;
@@ -184,6 +186,9 @@ namespace NukeOps.NX
 
         internal static void Apply(Harmony harmony)
         {
+#if NXF_HADES
+            LaserPulse.Apply(harmony);                  // pulse mode (LaserPulse.cs); its patches do nothing without the NXPULSE marker
+#endif
             LaserType = typeof(Laser);                  // the game's own class (this file already names it), never another mod's type that happens to be called "Laser"
             var fixedUpdate = LaserType != null ? AccessTools.Method(LaserType, "FixedUpdate") : null;
             try { dirRef = AccessTools.FieldRefAccess<Laser, Transform>("directionTransform"); } catch (Exception) { dirRef = null; }
@@ -195,6 +200,9 @@ namespace NukeOps.NX
                 fireRef = AccessTools.FieldRefAccess<Laser, bool>("fireCommanded");
                 targetRef = AccessTools.FieldRefAccess<Laser, Unit>("currentTarget");
                 harmony.Patch(fixedUpdate, prefix: new HarmonyMethod(typeof(LaserTurret), nameof(BeforeBeam)));
+                beamRef = AccessTools.FieldRefAccess<Laser, Renderer>("beamRenderer");
+                var draw = AccessTools.Method(typeof(Laser), "LateUpdate");
+                if (draw != null) harmony.Patch(draw, postfix: new HarmonyMethod(typeof(LaserTurret), nameof(AfterDraw)));
             }
             catch (Exception e) { Plugin.Log.LogWarning("Laser turret: the beam limit could not be installed (the beam can cross the own aircraft): " + e.Message); }
             var awake = AccessTools.Method(typeof(Aircraft), "Awake");
@@ -370,9 +378,76 @@ namespace NukeOps.NX
                 Vector3 d = rig.root.InverseTransformDirection(aim - dt.position);
                 float yaw = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
                 float elev = Mathf.Atan2(d.y, Mathf.Sqrt(d.x * d.x + d.z * d.z)) * Mathf.Rad2Deg;
-                if (!PodRules.BeamAllowed(yaw, elev, rig.pod.yawLimit, rig.pod.pitchUp, rig.pod.pitchDown)) fireRef(__instance) = false;
+                if (!PodRules.BeamAllowed(yaw, elev, rig.pod.yawLimit, rig.pod.pitchUp, rig.pod.pitchDown)) { fireRef(__instance) = false; return; }
+                // Self-hit lockout (the director, 2026-12-13: "can ... it can have lockouts to prevent this"): the angles above are numbers measured on one airframe; this casts the
+                // game's own line for this step, and if the first thing on it belongs to this aircraft (any part or mounted store, flexed, damaged or added later), the step does not fire
+                // (director 2026-12-17: it still happened flying over a target fast in a tight pull) so the line is cast from both poses the aircraft has in a fixed step (drawn and
+                // physics: they differ by metres at speed) and a little to each side of it, not only dead on it
+                if (CrossesOwn(dt, aim, ac, rig.root, out var hit))
+                {
+                    fireRef(__instance) = false;
+                    if (!rig.selfHitLogged) { rig.selfHitLogged = true; Plugin.Log.LogInfo($"Laser turret on {ac.name}: beam held, {hit.collider.name} is in its path (yaw {yaw:F1}, elevation {elev:F1}); logged once"); }
+                }
             }
             catch (Exception e) { Plugin.Log.LogError("Laser turret: beam limit failed: " + e); }
+        }
+
+        const float SelfMarginDeg = 1.5f;      // how close to the airframe the line may pass
+
+        static bool CrossesOwn(Transform dt, Vector3 aim, Aircraft ac, Transform root, out RaycastHit hit)
+        {
+            Vector3 from = dt.position, line = aim - from;
+            if (OwnOnLine(from, line, ac, root, out hit)) return true;
+            var body = dt.GetComponentInParent<Rigidbody>();
+            if (body == null) return false;
+            // where the muzzle is for the physics engine (the colliders are there); the drawn pose lags it by up to a step of flight
+            Vector3 local = Quaternion.Inverse(body.transform.rotation) * (from - body.transform.position);
+            Vector3 physical = body.position + body.rotation * local;
+            return (physical - from).sqrMagnitude > 0.01f && OwnOnLine(physical, aim - physical, ac, root, out hit);
+        }
+
+        static bool OwnOnLine(Vector3 from, Vector3 line, Aircraft ac, Transform root, out RaycastHit hit)
+        {
+            hit = default;
+            float length = line.magnitude;
+            if (length < 0.1f) return false;
+            Vector3 dir = line / length;
+            Vector3 side = Vector3.Cross(dir, root.up);
+            side = side.sqrMagnitude < 1e-4f ? root.right : side.normalized;
+            Vector3 up = Vector3.Cross(side, dir);
+            float off = Mathf.Tan(SelfMarginDeg * Mathf.Deg2Rad);
+            for (int i = 0; i < 5; i++)
+            {
+                Vector3 d = dir;
+                if (i > 0) d = (dir + (i == 1 ? side : i == 2 ? -side : i == 3 ? up : -up) * off).normalized;
+                if (Physics.Linecast(from, from + d * length, out hit, ~(int)PhysicsLayers.ExclusionZonesMask) && IsOwn(hit.collider, ac, root)) return true;
+            }
+            return false;
+        }
+
+        // The game draws its beam from the muzzle to the LAST struck point, every frame, with no angle limit (Laser.LateUpdate), and keeps that point when a step's line hits
+        // nothing: after flying over a target the drawn beam went back through the airframe. A drawn beam that has left the aim line is put back on it.
+        static void AfterDraw(Laser __instance)
+        {
+            try
+            {
+                var beam = beamRef(__instance);
+                if (beam == null || !beam.enabled) return;
+                if (!Owners.TryGetValue(__instance, out var owner) || owner.aircraft == null) return;
+                var dt = dirRef(__instance);
+                var drawn = beam.transform;
+                if (dt == null || Vector3.Angle(drawn.forward, dt.forward) <= 2f) return;
+                drawn.rotation = dt.rotation;
+                drawn.localScale = new Vector3(drawn.localScale.x, drawn.localScale.y, 20000f);
+            }
+            catch (Exception e) { Plugin.Log.LogError("Laser turret: beam redraw failed: " + e); }
+        }
+
+        static bool IsOwn(Collider c, Aircraft ac, Transform root)
+        {
+            if (c.transform.IsChildOf(root)) return true;
+            var part = c.GetComponentInParent<UnitPart>();
+            return part != null && part.parentUnit == ac;
         }
 
         static void After(Laser __instance)
@@ -383,6 +458,8 @@ namespace NukeOps.NX
                 var ac = owner.aircraft;                                                // null (also once destroyed) = a Laser that is not on an aircraft
                 var rig = ac != null ? Make(ac) : null;
                 if (rig == null || rig.yaw == null || rig.pitch == null) return;
+                if (fireRef != null && fireRef(__instance)) { rig.firing = __instance; rig.firingTime = Time.time; }
+                else if (rig.firing != __instance && Time.time - rig.firingTime < 0.25f) return;
                 var dt = dirRef(__instance);
                 if (dt == null) return;
                 float yl = rig.pod != null ? rig.pod.yawLimit : YawLimit, dn = rig.pod != null ? rig.pod.pitchDown : PitchDownLimit, up = rig.pod != null ? rig.pod.pitchUp : PitchUpLimit;

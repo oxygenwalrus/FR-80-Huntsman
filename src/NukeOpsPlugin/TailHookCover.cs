@@ -25,6 +25,11 @@ namespace NukeOps.NX
         sealed class Cover
         {
             public BayDoor[] doors;
+            public TailLeaf[] manual;
+            public bool Ready(float threshold) {
+                foreach(var leaf in manual) if(leaf && leaf.fraction<threshold)return false;
+                return AllOpen(doors,threshold);
+            }
             public float keep, maxHold, open;       // the marker's K, M, O
             public float heldSince = -1f;           // when the arm began to wait for the leaves (< 0: not waiting)
             public int phase;                       // for the log only: 0 stowed, 1 leaves opening / arm held, 2 arm released
@@ -92,21 +97,53 @@ namespace NukeOps.NX
                 bool hasMarker = false;                                                         // the cover's marker is a child of the aircraft root, there from the start
                 for (int i = 0; i < ac.transform.childCount && !hasMarker; i++) hasMarker = ac.transform.GetChild(i).name.StartsWith(MarkerPrefix, StringComparison.Ordinal);
                 if (!hasMarker) { MarkLooked(hook); return; }                                  // an aircraft of this DLL without the cover: no log line either
-                Log0($"Tail hook cover: TailHook.Start ran on {hook.name} ({ac.name})");
                 var list = new List<BayDoor>();
-                int all = 0;
-                foreach (var d in ac.GetComponentsInChildren<BayDoor>(true))
-                {
-                    all++;
-                    if (d.name.StartsWith(DoorPrefix, StringComparison.Ordinal)) list.Add(d);
+                var visual = new List<TailLeaf>();
+                var parts = ac.GetComponentsInChildren<Transform>(true);
+                foreach(string side in new[]{"L","R"}){
+                    Transform pivot=null, skin=null;
+                    float x=side=="L" ? -.1116f : .1116f;
+                    foreach(var t in parts){
+                        if(!t)continue;
+                        if(t.name==DoorPrefix+"_"+side) pivot=t;
+                        if(t.name=="NX_TailHook_Cover_"+side) skin=t;
+                        // Match only this build's two authored tail pivots if the game renamed a door.
+                        if(!pivot && t.parent && t.parent.name=="NX_Fuselage_Tail" &&
+                            (t.localPosition-new Vector3(x,-.773249f,.109987f)).sqrMagnitude<.000004f) pivot=t;
+                    }
+                    if(!pivot && skin && skin.parent && skin.parent!=ac.transform &&
+                        (skin.parent.localPosition-new Vector3(x,-.773249f,.109987f)).sqrMagnitude<.000004f)
+                        pivot=skin.parent;
+                    if(!pivot && skin){
+                        // Some runtime hierarchies keep the cover mesh but flatten its hinge.
+                        // The mesh origin coincides with the authored hinge. Restore the pivot frame.
+                        var hinge=new GameObject(DoorPrefix+"_"+side).transform;
+                        hinge.SetParent(skin.parent,false);
+                        hinge.position=skin.position;
+                        hinge.rotation=ac.transform.rotation*Quaternion.Euler(13.07f,0,0);
+                        skin.SetParent(hinge,true);
+                        pivot=hinge;
+                    }
+                    if(!pivot)continue;
+                    var door=pivot.GetComponent<BayDoor>();
+                    if(door)list.Add(door);
+                    else {
+                        // No active native controller. Preserve the authored closed pose and rates.
+                        var leaf=pivot.GetComponent<TailLeaf>() ?? pivot.gameObject.AddComponent<TailLeaf>();
+                        leaf.Bind(x<0 ? -100f : 100f);
+                        visual.Add(leaf);
+                    }
                 }
-                if (list.Count == 0)
-                {
-                    Log0($"Tail hook cover ({when}) on {ac.name}: none of the {all} BayDoor(s) below the aircraft is named {DoorPrefix}*; not driven" + (when == "start" ? " yet" : ""));
-                    if (when != "start") MarkLooked(hook);
+                if(list.Count+visual.Count!=2){
+                    if (when!="start") {
+                        var attempt=hook.GetComponent<TailAttachRetry>() ?? hook.gameObject.AddComponent<TailAttachRetry>();
+                        if(++attempt.frames<30)return;
+                        MarkLooked(hook);
+                        Plugin.Log.LogWarning($"Tail hook cover on {ac.name}: incomplete after retries, native={list.Count}, visual={visual.Count}");
+                    }
                     return;
                 }
-                var cover = new Cover { doors = list.ToArray(), aircraft = ac.name };
+                var cover = new Cover { doors = list.ToArray(), manual=visual.ToArray(), aircraft = ac.name };
                 bool found = false;
                 for (int i = 0; i < ac.transform.childCount && !found; i++)
                     found = ParseMarker(ac.transform.GetChild(i).name, out cover.keep, out cover.maxHold, out cover.open);
@@ -118,7 +155,7 @@ namespace NukeOps.NX
                 }
                 Covers[hook] = cover;
                 hook.gameObject.AddComponent<TailHookCoverEntry>().hook = hook;          // removes the entry when the hook is destroyed
-                Plugin.Log.LogInfo($"Tail hook cover ({when}) on {ac.name}: attached, {list.Count} door(s) follow the hook ({string.Join(", ", list.ConvertAll(d => d.name))}); open for {cover.keep} s per request, the arm waits at most {cover.maxHold} s for {cover.open} open");
+                Plugin.Log.LogInfo($"Tail hook cover ({when}) on {ac.name}: attached, {list.Count} native and {visual.Count} visual door(s) follow the hook ({string.Join(", ", list.ConvertAll(d => d.name))}); open for {cover.keep} s per request, the arm waits at most {cover.maxHold} s for {cover.open} open");
             }
             catch (Exception e) { Fail("attach " + when, e); }
         }
@@ -145,16 +182,36 @@ namespace NukeOps.NX
                     if (c.phase != 0) Phase(c, 0, "arm stowed, leaves close in " + c.keep + " s");
                     return true;
                 }
+                foreach(var leaf in c.manual)if(leaf)leaf.Hold(c.keep);
                 var doors = c.doors;
                 for (int i = 0; i < doors.Length; i++) if (doors[i] != null) doors[i].OpenDoor(c.keep);  // out, or on its way back: leaves open
                 if (c.phase == 0) Phase(c, 1, "hook asked out, leaves opening, arm held");
                 if (amount > 0f) { c.heldSince = -1f; if (c.phase < 2) Phase(c, 2, "arm released (already moving)"); return true; }   // the arm is already moving: never stop it halfway
-                if (AllOpen(doors, c.open)) { c.heldSince = -1f; if (c.phase < 2) Phase(c, 2, "both leaves open, arm released"); return true; }
+                if (c.Ready(c.open)) { c.heldSince = -1f; if (c.phase < 2) Phase(c, 2, "both leaves open, arm released"); return true; }
                 if (c.heldSince < 0f) c.heldSince = Time.time;
                 if (Time.time - c.heldSince > c.maxHold) { if (c.phase < 2) Phase(c, 2, "gave up waiting, arm released as stock"); return true; }
                 return false;                                                                            // skip the stock step while the leaves open
             }
             catch (Exception e) { Fail("fixed update", e); return true; }
+        }
+
+        internal static string Display(TailHook hook)
+        {
+            if (broken || hook == null || openAmountRef == null || !Covers.TryGetValue(hook, out var cover)) return "--";
+            bool closed = true, open = true;
+            foreach (var leaf in cover.manual){
+                if(!leaf)return "--";
+                closed &= leaf.fraction < .02f;
+                open &= leaf.fraction >= cover.open;
+            }
+            foreach (var door in cover.doors)
+            {
+                if (door == null) return "--";
+                float fraction = openAmountRef(door);
+                closed &= fraction < .02f;
+                open &= fraction >= cover.open;
+            }
+            return closed ? "SHUT" : open ? "OPEN" : "MOVE";
         }
 
         static bool AllOpen(BayDoor[] doors, float open)
@@ -177,6 +234,28 @@ namespace NukeOps.NX
             for (int i = 0; i < c.doors.Length; i++)
                 if (c.doors[i] != null) sb.Append(i > 0 ? ", " : "").Append(c.doors[i].name).Append(' ').Append(openAmountRef(c.doors[i]).ToString("F2", CultureInfo.InvariantCulture));
             Plugin.Log.LogInfo($"Tail hook cover on {c.aircraft} t={Time.time:F2}: {what}; leaves open: {sb}");
+        }
+    }
+
+    internal sealed class TailAttachRetry : MonoBehaviour { internal int frames; }
+
+    internal sealed class TailLeaf : MonoBehaviour
+    {
+        internal float fraction;
+        float angle, until=-1f;
+        Quaternion rest;
+        internal void Bind(float degrees){
+            if(angle!=0)return;
+            angle=degrees;
+            rest=transform.localRotation;
+        }
+        internal void Hold(float seconds){until=Time.time+seconds;}
+        void LateUpdate(){
+            bool opening=Time.time<until;
+            float goal=opening?1:0;
+            if(fraction==goal)return;
+            fraction=Mathf.MoveTowards(fraction,goal,Time.deltaTime/(opening?.35f:.8f));
+            transform.localRotation=rest*Quaternion.AngleAxis(angle*fraction,Vector3.forward);
         }
     }
 

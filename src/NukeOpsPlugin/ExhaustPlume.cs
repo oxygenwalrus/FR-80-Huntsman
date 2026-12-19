@@ -5,6 +5,8 @@ using UnityEngine;
 
 namespace NukeOps.NX
 {
+    // Huntsman slot prefabs preserve the sloped entrance with a per-renderer dynamic mesh.
+    // Other aircraft use the original transform path described below.
     // Afterburner flame length follows the afterburner amount. The vanilla JetNozzle only sets _Brightness / _Temperature from the amount
     // and writes the flame's local scale (1, 1, 1 + 5 % Perlin flicker) each time it runs; so the shock-diamond plume would always have
     // its full length once lit. This scales the flame along its length axis from MinLength (just lit) to 1 (full afterburner), on top of
@@ -51,11 +53,13 @@ namespace NukeOps.NX
             public Light light;                        // the afterburner point light
             public Color lightBaseColor;               // warm amber-orange rest colour from the profile
             public float lightMax, dryLight, dryGlow, dryLength, dryFlame;
-            public float prevAmount, flashTimer;       // ignition light-off flash state (0.18 s decay)
+            public float flashTimer;       // ignition light-off flash state (0.18 s decay)
             public object nozzle, jet, ab;             // JetNozzle, its Turbojet, the afterburner entry of this flame
             public bool dryOn;
             public float fadeDepth;                    // metres, from the light's cookieSize (0 = the profile has no key: the material keeps the vanilla value)
             public bool fadeSet;
+            public SlotPlume slot;
+            public bool armed = true;
         }
 
         Flame[] flames;
@@ -85,6 +89,10 @@ namespace NukeOps.NX
                 f.seed = t.name.EndsWith("_L") ? 13.7f : 47.3f;
                 var lt = FindLight(aircraft, t.name.EndsWith("_L") ? "NX_AfterburnerLight_L" : "NX_AfterburnerLight_R");
                 if (lt != null && f.glow != null && f.nozzle != null && f.ab != null) BindStages(f, lt);
+                // Only the Huntsman slot prefab has this sibling emitter. Round nozzles retain vanilla scaling.
+                var emitter = t.parent?.Find(t.name.EndsWith("_L") ? "NX_GlowEffect_L" : "NX_GlowEffect_R");
+                if (f.light != null && axis == 2 && emitter != null && mf.sharedMesh.isReadable)
+                    f.slot = new SlotPlume(mf, emitter.GetComponent<ParticleSystem>(), t.name.EndsWith("_L"), f.light, f.glow);
                 list.Add(f);
             }
             if (list.Count == 0) return;                                    // not an NX with the v8 flame
@@ -167,9 +175,344 @@ namespace NukeOps.NX
             catch (Exception e) { Plugin.Log.LogError("Exhaust plume: could not read flameBrightness: " + e.Message); }
         }
 
+        // A single 4:1 emission map shared by the two sides and all Huntsman instances.
+        // Authored in sRGB. The game's nozzle still supplies the per-engine emission colour.
+        static class SlotGlow
+        {
+            const int Width = 512, Height = 128;
+
+            static double Bell(double x) => Math.Exp(-x * x);
+            static double Smooth(double x)
+            {
+                x = Math.Max(0, Math.Min(1, x));
+                return x * x * (3 - 2 * x);
+            }
+            static byte Channel(double x) => (byte)(255 * Math.Min(1, Math.Max(0, x)) + 0.5);
+
+            internal static Color32[] Pixels()
+            {
+                var pixels = new Color32[Width * Height];
+                for (int col = 0; col < Width; col++)
+                {
+                    double x = Math.Abs((2.0 * col + 1) / Width - 1);
+                    double end = Math.Max(0, (x - 0.77) / 0.23);
+                    double centre = Bell(x / 0.48);
+                    double span = 1 - Smooth((x - 0.66) / 0.32);
+                    double ribs = 0.5 + 0.5 * Math.Cos(26 * Math.PI * x);
+                    for (int row = 0; row < Height; row++)
+                    {
+                        double y = Math.Abs((2.0 * row + 1) / Height - 1);
+                        double radius = Math.Sqrt(y * y + end * end);
+                        double edge = 1 - Smooth((radius - 0.65) / 0.34);
+                        double band = Bell(y / (0.21 + 0.13 * centre)) * span;
+                        double core = Bell(y / 0.115) * centre;
+                        double rim = Bell((radius - 0.73) / 0.057) * (0.72 + 0.28 * ribs);
+                        double wake = Bell(5 * Math.Sin(5 * Math.PI * (x - 0.045 * y)));
+                        double bed = edge * (0.88 + 0.12 * ribs) * (0.68 + 0.32 * centre) * (1 - 0.35 * wake);
+                        band *= (0.62 + 0.38 * centre) * (1 - 0.22 * wake * (1 - centre));
+                        double r = 0.14 * bed + 0.49 * band + 0.42 * core + 0.10 * rim;
+                        double g = 0.23 * bed + 0.50 * band + 0.35 * core + 0.26 * rim;
+                        double b = 0.52 * bed + 0.45 * band + 0.17 * core + 0.34 * rim;
+                        pixels[row * Width + col] = new Color32(Channel(r), Channel(g), Channel(b), 255);
+                    }
+                }
+                return pixels;
+            }
+            static readonly int MapId = Shader.PropertyToID("_EmissionMap");
+            static Texture2D sharedMap;
+            static int users;
+
+            // Only override the glow renderer on this aircraft. Never edit the imported
+            // texture or drive emission here. JetNozzle and Staged own brightness and shutoff.
+            internal static Material Bind(Renderer renderer, out Texture previous)
+            {
+                previous = null;
+                if (renderer == null || renderer.sharedMaterial == null || !renderer.sharedMaterial.HasProperty(MapId))
+                    return null;
+                var old = renderer.sharedMaterial.GetTexture(MapId);
+                if (old == null || old.width != 4 * old.height || old.name != "NX_AfterburnerGlow_E_huntsmen")
+                    return null;
+                if (sharedMap == null)
+                {
+                    sharedMap = new Texture2D(Width, Height, TextureFormat.RGBA32, true, false)
+                    {
+                        name = "Huntsman slot glow",
+                        wrapMode = TextureWrapMode.Clamp,
+                        filterMode = FilterMode.Trilinear
+                    };
+                    sharedMap.SetPixels32(Pixels());
+                    sharedMap.Apply(true, true);
+                }
+                previous = old;
+                var instance = renderer.material;
+                instance.SetTexture(MapId, sharedMap);
+                users++;
+                return instance;
+            }
+
+            internal static void Release(Material instance, Texture previous)
+            {
+                if (instance != null && instance.GetTexture(MapId) == sharedMap)
+                    instance.SetTexture(MapId, previous);
+                if (--users == 0 && sharedMap != null)
+                {
+                    UnityEngine.Object.Destroy(sharedMap);
+                    sharedMap = null;
+                }
+            }
+        }
+
+        sealed class SlotPlume
+        {
+            readonly Material glowInstance;
+            readonly Texture previousMap;
+            readonly MeshFilter filter;
+            readonly ParticleSystem fx;
+            readonly float rake;
+            readonly Vector3 lightOrigin;
+            readonly float range;
+            readonly float[] wave = new float[96];
+            Mesh mesh;
+            Mesh original;
+            Vector3[] rest, current;
+            byte[] band;
+            float nextFrame, previousLength = -1f;
+            bool playing;
+
+            public SlotPlume(MeshFilter mf, ParticleSystem particles, bool left, Light light, Renderer glow)
+            {
+                filter = mf;
+                glowInstance = SlotGlow.Bind(glow, out previousMap);
+                fx = particles;
+                rake = left ? 0.816f : -0.816f;
+                lightOrigin = light.transform.localPosition;
+                range = light.range;
+                // The emitter is flat. Place it beyond the aftmost corner of the angled lip.
+                if (fx != null) fx.transform.localPosition = mf.transform.localPosition + Vector3.back * 0.72f;
+            }
+
+            public void Stop(bool clear)
+            {
+                if (fx != null && (playing || (clear && fx.particleCount > 0)))
+                    fx.Stop(false, clear ? ParticleSystemStopBehavior.StopEmittingAndClear : ParticleSystemStopBehavior.StopEmitting);
+                playing = false;
+                nextFrame = 0f;
+                previousLength = -1f;
+            }
+
+            // Bake once on the private mesh. Keep the slot plane and outer width intact.
+            // The shader uses UV0.x for intensity and its normal for view-dependent fading.
+            void ShapeVolume()
+            {
+                var normals = mesh.normals;
+                var uv = mesh.uv;
+                var colors = mesh.colors32;
+                for (int i = 0; i < rest.Length; i++)
+                {
+                    float d = -rest[i].z - rake * rest[i].x;
+                    band[i] = (byte)Mathf.Clamp(Mathf.RoundToInt(d * 16f), 0, wave.Length - 1);
+                    // At shallow underside angles individual inlet faces cross the shader's orange
+                    // threshold. Limit UV.x * red at the lip and blend back to the authored cells.
+                    if (d < 2.05f && uv.Length == rest.Length && colors.Length == rest.Length && colors[i].r > 0)
+                    {
+                        float outer = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.45f, 0.78f, Mathf.Abs(rest[i].x)));
+                        float release = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.35f, 2.05f, d));
+                        float limit = 0.054f * 255f / colors[i].r;
+                        float inlet = Mathf.Min(uv[i].x, limit) * (1f - 0.60f * outer);
+                        uv[i].x = Mathf.Lerp(inlet, uv[i].x, release);
+                    }
+                    float body = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.90f, 1.95f, d));
+                    float tail = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(2.30f, 4.40f, d));
+                    rest[i].y *= 1f + body * (0.78f + 0.18f * tail);
+                    // Spread only the inner layers through the narrow section. The floor is
+                    // closer than the roof. Gain below 3 keeps y*(1+gain*(1-|y|/cap)^2)
+                    // monotone, so layers cannot fold back or cross either limit.
+                    if (d < 1.95f)
+                    {
+                        float blend = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.05f, 1.95f, d));
+                        float gain = 2.85f * (1f - blend) * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.10f, 0.70f, d));
+                        float cap = Mathf.Lerp(rest[i].y < 0f ? 0.13f : 0.17f, 0.26f, blend);
+                        float inside = Mathf.Max(0f, 1f - Mathf.Abs(rest[i].y) / cap);
+                        rest[i].y *= 1f + gain * inside * inside;
+                    }
+                    // Keep shallow faces visible from aft without brightening the entire plume.
+                    if (normals.Length == rest.Length)
+                        normals[i] = (normals[i] + Vector3.back * (0.075f * body)).normalized;
+                    if (uv.Length == rest.Length)
+                    {
+                        float edge = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.48f, 0.82f, Mathf.Abs(rest[i].x)));
+                        float fade = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.90f, 1.55f, d));
+                        uv[i].x *= 1f - 0.65f * edge * fade;
+                        // Feather the two projecting shell corners at the same axial station
+                        // on both sides. Using raked distance here leaves one tab visible.
+                        float rim = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.56f, 0.705f, Mathf.Abs(rest[i].x)));
+                        float recover = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(2.55f, 4.50f, -rest[i].z));
+                        uv[i].x *= 1f - rim * (1f - recover);
+                    }
+                }
+                if (normals.Length == rest.Length) mesh.normals = normals;
+                if (uv.Length == rest.Length) mesh.uv = uv;
+            }
+
+            // The glow panel and lip have different slopes. Join them with nested soft shells
+            // in the existing renderer so the same material, depth test and shutdown apply.
+            const int DuctSides = 24, DuctRows = 9, DuctLayers = 4;
+            const int DuctVertices = DuctSides * DuctRows * DuctLayers;
+            const int DuctIndices = DuctSides * (DuctRows - 1) * DuctLayers * 6;
+
+            static void FillDuct(float rake, Vector3[] positions, Vector3[] normals, Vector4[] tangents,
+                                 Vector2[] uv, Vector2[] noise, Color32[] colors, int[] triangles)
+            {
+                int start = positions.Length - DuctVertices, index = triangles.Length - DuctIndices;
+                float panelSlope = rake > 0 ? 0.405f : -0.405f;
+                for (int layer = 0; layer < DuctLayers; layer++)
+                for (int side = 0; side < DuctSides; side++)
+                {
+                    double angle = 2 * Math.PI * side / DuctSides;
+                    float c = (float)Math.Cos(angle), s = (float)Math.Sin(angle);
+                    float radius = 1f - 0.205f * layer;
+                    for (int row = 0; row < DuctRows; row++)
+                    {
+                        int i = start + (layer * DuctRows + row) * DuctSides + side;
+                        float t = row / (DuctRows - 1f);
+                        float swell = (float)Math.Sin(t * Math.PI);
+                        float x = c * radius * (0.46f + 0.11f * t + 0.025f * swell);
+                        float y = s * radius * (0.108f + 0.017f * t + 0.016f * swell) - 0.012f;
+                        float panel = 0.885f - panelSlope * x;
+                        float lip = -rake * x - 0.86f;
+                        positions[i] = new Vector3(x, y, panel + (lip - panel) * t);
+                        normals[i] = new Vector3(c, s, -0.29f).normalized;
+                        tangents[i] = new Vector4(-s, c, 0f, 1f);
+                        float fade = Math.Min(1f, Math.Max(0f, (t - 0.42f) / 0.58f));
+                        float weight = (0.028f + 0.008f * layer) * (1f - fade * fade * (3f - 2f * fade));
+                        uv[i] = new Vector2(weight, t);
+                        noise[i] = new Vector2(x, t * 0.3f);
+                        colors[i] = new Color32(255, 255, 255, 255);
+                        if (row == DuctRows - 1) continue;
+                        int j = side == DuctSides - 1 ? i + 1 - DuctSides : i + 1;
+                        triangles[index++] = i; triangles[index++] = i + DuctSides; triangles[index++] = j;
+                        triangles[index++] = j; triangles[index++] = i + DuctSides; triangles[index++] = j + DuctSides;
+                    }
+                }
+            }
+
+            void ExtendToGlow()
+            {
+                int size = rest.Length + DuctVertices;
+                if (mesh.subMeshCount != 1 || size > 65535 || glowInstance == null) return;
+                var normals = mesh.normals;
+                var tangents = mesh.tangents;
+                var uv = mesh.uv;
+                var noise = mesh.uv2;
+                var colors = mesh.colors32;
+                var triangles = mesh.triangles;
+                if (uv.Length != rest.Length || colors.Length != rest.Length || normals.Length != rest.Length) return;
+                Array.Resize(ref current, size);
+                Array.Copy(rest, current, rest.Length);
+                Array.Resize(ref normals, size);
+                Array.Resize(ref tangents, size);
+                Array.Resize(ref uv, size);
+                Array.Resize(ref noise, size);
+                Array.Resize(ref colors, size);
+                Array.Resize(ref triangles, triangles.Length + DuctIndices);
+                FillDuct(rake, current, normals, tangents, uv, noise, colors, triangles);
+                mesh.vertices = current;
+                mesh.normals = normals;
+                mesh.tangents = tangents;
+                mesh.uv = uv;
+                mesh.uv2 = noise;
+                mesh.colors32 = colors;
+                mesh.triangles = triangles;
+            }
+
+
+            public void Draw(Flame f, float amount, float length, float width, bool near)
+            {
+                // JetNozzle writes a fresh Z scale. All deformation is in slot coordinates instead.
+                f.t.localScale = f.restScaleVec;
+                if (!f.r.isVisible) { Stop(true); return; }
+                if (mesh == null)
+                {
+                    original = filter.sharedMesh;
+                    mesh = filter.mesh;
+                    mesh.MarkDynamic();
+                    rest = mesh.vertices;
+                    current = new Vector3[rest.Length];
+                    band = new byte[rest.Length];
+                    ShapeVolume();
+                    ExtendToGlow();
+                    mesh.bounds = new Bounds(new Vector3(0f, 0f, -2.7f), new Vector3(2.4f, 0.8f, 8.0f));
+                }
+                float time = Time.time;
+                if (time < nextFrame) return;
+                if (!near && !playing && Mathf.Abs(length - previousLength) < 0.002f) return;
+                previousLength = near ? -1f : length;
+                nextFrame = time + (near ? 1f / 30f : 1f / 8f);
+                if (fx != null)
+                {
+                    if (near && amount > 0.06f)
+                    {
+                        var emission = fx.emission;
+                        emission.rateOverTime = 120f * amount * amount;
+                        if (!playing) fx.Play(false);
+                        playing = true;
+                    }
+                    else if (playing) { fx.Stop(false, ParticleSystemStopBehavior.StopEmitting); playing = false; }
+                }
+                float phase = time * 13f + f.seed;
+                for (int i = 0; i < wave.Length; i++)
+                {
+                    float d = i / 16f;
+                    wave[i] = near ? amount * Mathf.Min(1f, d / 3f) * (0.032f * Mathf.Sin(phase - d * 4.8f)
+                        + 0.013f * Mathf.Sin(phase * 1.61f - d * 8f)) : 0f;
+                }
+                for (int i = 0; i < rest.Length; i++)
+                {
+                    var v = rest[i];
+                    float d = -v.z - rake * v.x;
+                    float t = Mathf.Clamp01((d - 0.90f) / 1.30f);
+                    t *= t * (3f - 2f * t);
+                    float w = wave[band[i]] * t;
+                    float cross = 1f + (width - 1f) * t;
+                    v.x *= cross;
+                    v.y = v.y * (cross + w * 0.65f) + w * 0.24f;
+                    // Preserve the complete 90 cm entrance fade, shortening only the downstream plume.
+                    float tail = Mathf.Max(0f, d - 0.90f);
+                    v.z = -rake * v.x - d - tail * (length - 1f) - w;
+                    current[i] = v;
+                }
+                mesh.SetVertices(current, 0, current.Length, UnityEngine.Rendering.MeshUpdateFlags.DontRecalculateBounds);
+            }
+
+            public void LightPool(Light light, float amount)
+            {
+                light.range = range * Mathf.Lerp(0.44f, 0.78f, amount);
+                light.transform.localPosition = lightOrigin + Vector3.back * (0.38f * amount);
+            }
+
+            public void Dispose()
+            {
+                Stop(true);
+                // A Unity object may have been destroyed before the aircraft's OnDestroy.
+                if (!ReferenceEquals(glowInstance, null)) SlotGlow.Release(glowInstance, previousMap);
+                if (mesh != null)
+                {
+                    if (filter != null && filter.sharedMesh == mesh) filter.sharedMesh = original;
+                    UnityEngine.Object.Destroy(mesh);
+                }
+            }
+        }
+
+        void OnDestroy()
+        {
+            if (flames != null) foreach (var f in flames) f.slot?.Dispose();
+        }
+
         void LateUpdate()                                                   // after JetNozzle has set this frame's scale
         {
             var fl = flames;
+            var camera = fl.Length > 0 && fl[0].slot != null ? Camera.main : null;
+            bool near = camera != null && (camera.transform.position - transform.position).sqrMagnitude < 250f * 250f;
             // Subtle supersonic/high-altitude plume expansion (under-expanded exhaust at lower ambient pressure / high Mach)
             float altT = Mathf.Clamp01((transform.position.y - 6000f) / 10000f);
             float spd = body != null ? body.velocity.magnitude : 0f;
@@ -180,7 +523,7 @@ namespace NukeOps.NX
             {
                 var f = fl[i];
                 if (f.t == null || f.r == null) continue;
-                if (f.light != null) { Staged(f, expandLen, expandCross); continue; }
+                if (f.light != null) { Staged(f, expandLen, expandCross, near); continue; }
                 if (!f.r.enabled || f.flameBrightness <= 0f) continue;      // flame off or destroyed: nothing to do
                 var mat = f.r.sharedMaterial;                                // JetNozzle's .material instance
                 if (mat == null || !mat.HasProperty(BrightnessId)) continue;
@@ -203,7 +546,7 @@ namespace NukeOps.NX
         }
 
         // One engine of an aircraft with the afterburner stages (Huntsmen).
-        static void Staged(Flame f, float expandLen, float expandCross)
+        static void Staged(Flame f, float expandLen, float expandCross, bool near)
         {
             if (!f.fadeSet && f.fadeDepth > 0f) SetFadeDepth(f);
             bool alive = true;
@@ -211,9 +554,11 @@ namespace NukeOps.NX
             var mat = f.r.sharedMaterial;                                    // JetNozzle's .material instance of the flame
             if (!alive)                                                      // engine out: this side goes dark
             {
+                f.slot?.Stop(true);
+                f.armed = true;
                 if (f.dryOn || f.r.enabled) f.r.enabled = false;
                 f.dryOn = false;
-                f.prevAmount = 0f; f.flashTimer = 0f;
+                f.flashTimer = 0f;
                 if (f.glow != null && f.glow.sharedMaterial != null && f.glow.sharedMaterial.HasProperty(EmissionId)) f.glow.sharedMaterial.SetColor(EmissionId, Color.black);
                 SetLight(f, 0f);
                 return;
@@ -224,11 +569,17 @@ namespace NukeOps.NX
             if (amount > 0.01f)
             {                                                                // light-up and full afterburner: as NX, plus dynamic light colour shift, ignition flash & altitude/Mach expansion
                 f.dryOn = false;
-                if (f.prevAmount <= 0.04f && amount > 0.04f) f.flashTimer = 0.18f;
+                if (f.armed && amount > 0.04f) { f.flashTimer = 0.18f; f.armed = false; }
                 if (f.flashTimer > 0f) f.flashTimer = Mathf.Max(0f, f.flashTimer - Time.deltaTime);
                 float flash = f.flashTimer > 0f ? (f.flashTimer / 0.18f) * (f.flashTimer / 0.18f) : 0f;
                 float cross = Mathf.Lerp(1f, expandCross, amount);
-                if (f.r.enabled) Scale(f, Mathf.Lerp(MinLength, expandLen, amount), cross);
+                if (f.slot != null)
+                {
+                    f.slot.LightPool(f.light, amount);
+                    if (f.r.enabled) f.slot.Draw(f, amount, Mathf.Lerp(MinLength, expandLen, amount), cross, near);
+                    else f.slot.Stop(true);
+                }
+                else if (f.r.enabled) Scale(f, Mathf.Lerp(MinLength, expandLen, amount), cross);
                 // Shift light colour from warm amber-orange (light-up) toward cool peach-violet-white (full burner, matching temperature 0.8 plume)
                 float coolT = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.25f, 0.95f, amount));
                 var fullCol = new Color(0.76f, 0.68f, 1.0f);
@@ -236,13 +587,14 @@ namespace NukeOps.NX
                 f.light.color = Color.Lerp(Color.Lerp(f.lightBaseColor, fullCol, coolT), flashCol, flash * 0.7f);
                 float flicker = Mathf.Clamp(f.restScale > 0f ? f.baseScale / f.restScale : 1f, 0.9f, 1.1f)
                     * (0.94f + 0.12f * Mathf.PerlinNoise(Time.time * 18f + f.seed, f.seed * 0.13f));
-                SetLight(f, f.lightMax * Mathf.Max(f.dryLight * dry, amount) * flicker * (1f + 0.45f * flash));
+                SetLight(f, f.lightMax * Mathf.Max(f.dryLight * dry, amount) * flicker * (1f + 0.22f * flash));
                 if (flash > 0.01f && f.glow != null && f.glow.sharedMaterial != null && f.glow.sharedMaterial.HasProperty(EmissionId) && f.glowBrightness > 0f)
-                    f.glow.sharedMaterial.SetColor(EmissionId, Color.white * (f.glowBrightness * Mathf.Max(amount, 0.35f) * (1f + 0.5f * flash)));
-                f.prevAmount = amount;
+                    f.glow.sharedMaterial.SetColor(EmissionId, Color.white * (f.glowBrightness * amount * (1f + 0.28f * flash)));
                 return;
             }
-            f.prevAmount = 0f; f.flashTimer = 0f;
+            f.flashTimer = 0f;
+            f.slot?.Stop(false);
+            f.armed = true;
             f.light.color = f.lightBaseColor;
             bool hasDry = f.dryFlame > 0f || f.dryGlow > 0f || f.dryLight > 0f;           // a profile with the dry shares at 0 leaves military power dark, as in vanilla
             if (hasDry && dry > 0.01f && mat != null && mat.HasProperty(BrightnessId) && f.flameBrightness > 0f)

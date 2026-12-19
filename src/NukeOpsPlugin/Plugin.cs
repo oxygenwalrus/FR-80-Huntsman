@@ -7,6 +7,9 @@ using BepInEx.Logging;
 // (tools/nxs/aircraft.py plugin_features -> -p:NxFeatures, read by Directory.Build.targets): NXF_HADES (Data/nx_hades_<airframe>.json) and NXF_HOOKCOVER (a `cover` block in
 // Data/nx_tailhook_<airframe>.json). Without the define the setting is not bound (no config entry, nothing in the player's settings list) and the feature's patches are not applied; the
 // assembly then carries no nx.feature.* tag, which tools/nxs/hades_gate.py and tailhook_cover_gate.py read from the DLL beside the bundle.
+#if NXF_ARGUS
+[assembly: System.Reflection.AssemblyMetadata("nx.feature.argus", "1")]
+#endif
 #if NXF_HADES
 [assembly: System.Reflection.AssemblyMetadata("nx.feature.hades", "1")]
 #endif
@@ -32,9 +35,12 @@ namespace NukeOps.NX
         public const string Guid = PluginIds.Guid;      // MSBuild NxPluginGuid (NukeOps.NX.csproj): nukeops.nx for NX, one per aircraft (DEC-0144)
         public const string PluginVersion = PluginBuild.Version;    // the bundle version x.y.z of this build (tools/Build-NX.ps1 -Version; Directory.Build.targets writes PluginBuild), what BepInEx lists and orders by
         internal static ManualLogSource Log;
-        internal static ConfigEntry<bool> CustomRadarScreen;    // Huntsmen WIP custom tactical radar screen (HuntsmenRadarMap.cs): BepInEx setting, default off (vanilla radar), read live
+        internal static ConfigEntry<bool> CustomRadarScreen;    // Huntsmen custom tactical radar screen (HuntsmenRadarMap.cs): BepInEx setting, on by default on the Huntsman, read live
+#if NXF_ARGUS
+        internal static ConfigEntry<bool> StartupChecks;        // Huntsman cockpit startup checks (HuntsmenStartup.cs): BepInEx setting, default on, read when the cockpit screens are made
+#endif
 #if NXF_HADES
-        internal static ConfigEntry<bool> HadesAuto;    // Hades Missiles Defence automatic mode (HadesDefence.cs): BepInEx setting, default on, read live; bound only in a DLL built with NXF_HADES
+        internal static ConfigEntry<bool> HadesAuto;    // Hades Missiles Defence automatic mode (HadesDefence.cs): BepInEx setting, default off, read live; bound only in a DLL built with NXF_HADES
 #else
         internal static ConfigEntry<bool> HadesAuto => null;     // this aircraft's DLL has no Hades: never bound (HadesDefence.On then reads "on", and nothing applies it)
 #endif
@@ -69,16 +75,47 @@ namespace NukeOps.NX
         void Awake()
         {
             Log = Logger;
+            if (NxOwn.Key == "huntsmen") gameObject.AddComponent<ColdFrontLoadout>();
             var names = typeof(Plugin).Assembly.GetManifestResourceNames();
             Log.LogInfo($"{PluginIds.Title} {typeof(Plugin).Assembly.GetName().Version} loaded (plugin {Guid} {PluginVersion}, acts on the aircraft '{NxOwn.Key}'); embedded bundles: {string.Join(", ", names)}");
             LogOtherNukeOpsDlls();
             var harmony = new HarmonyLib.Harmony(Guid);
+#if NXF_HUNTSMEN_WEAPONS && NXF_ARGUS
+            if (NxOwn.Key == "huntsmen") Guard("Cold Front audio", () => ColdFrontAudio.Apply(harmony));
+#endif
+#if NXF_ARGUS
+            if (NxOwn.Key == "huntsmen") Guard("Huntsman HUD placement", () => HuntsmanPhysicalHud.Apply(harmony));
+            if (NxOwn.Key == "huntsmen")
+            {
+                Guard("Archangel IR migration", () => Systems056.InstallIR(harmony));
+                Guard("Flight telemetry", () => Systems056.InstallDiagnostics(harmony));
+            }
+#if NXF_ECHO
+            if (NxOwn.Key == "huntsmen") Guard("ECHO", () => {
+                var tow = Config.Bind(EchoDecoy.Section,EchoDecoy.Key,true,EchoDecoy.Description);
+                EchoDecoy.ManualKey=Config.Bind(EchoDecoy.Section,"Deploy towed decoy",UnityEngine.KeyCode.Insert,
+                    "Deploy ECHO. Hold Shift and press this key to cut the tow. Works with automatic deployment off. None disables the key.");
+                EchoDecoy.SetEnabled(tow.Value);
+                tow.SettingChanged += (_, e) => EchoDecoy.SetEnabled(tow.Value);
+                EchoDecoy.Apply(harmony);
+            });
+#endif
+            Guard("ARGUS", () => TalosBus.Configure(Config));
+            if (NxOwn.Key == "huntsmen") Guard("TALOS physical markers", () => TalosIsolation.ApplyPhysical(harmony));
+            Guard("TALOS isolation", () => TalosIsolation.Apply(harmony));
+            Guard("ARGUS splash cue", () => TalosIsolation.ApplyKillCue(harmony));
+            Guard("TALOS warning bearings", () => TalosIsolation.ApplyWarningBearings(harmony));
+#endif
             Guard("LEVCON schedule", () => LevconSchedulePatch.Apply(harmony));
             Guard("Slat schedule", () => SlatSchedulePatch.Apply(harmony));
             Guard("Exhaust plume", () => ExhaustPlumePatch.Apply(harmony));            // NX afterburner flame length follows the afterburner amount (ExhaustPlume.cs)
+#if NXF_ARGUS
+            Guard("Startup checks setting", () => StartupChecks = Config.Bind(HuntsmenRadarMap.Section, "Startup checks", true,
+                "Play the cockpit startup checks, with control surfaces and laser moving, when you take a Huntsman on the ground. Applies from your next aircraft."));
+#endif
             Guard("Cockpit screens", () =>
             {
-                CustomRadarScreen = Config.Bind(HuntsmenRadarMap.Section, HuntsmenRadarMap.Key, false, HuntsmenRadarMap.Description);
+                CustomRadarScreen = Config.Bind(HuntsmenRadarMap.Section, HuntsmenRadarMap.Key, HuntsmenRadarMap.Default, HuntsmenRadarMap.Description);
                 CustomRadarScreen.SettingChanged += (s, e) => HuntsmenRadarMap.OnSettingChanged();
                 CockpitScreensPatch.Apply(harmony);          // NX tac screen: fuel tank view and alert text (CockpitScreens.cs)
             });
@@ -86,10 +123,12 @@ namespace NukeOps.NX
             Guard("Fin fold", () => FinFoldPatch.Apply(harmony));                 // Huntsmen folding tails: stand up below Mach 0.88, fold above 0.90, rudders locked while folded (FinFold.cs; no-op without FIN_Fold_*)
             Guard("Split flap", () => SplitFlapPatch.Apply(harmony));              // Huntsmen split outer elevons: yaw only with the fins folded, airbrake at idle (SplitFlap.cs; no-op without SPLITCFG_g1)
             Guard("Beacon strobe", () => BeaconStrobePatch.Apply(harmony));            // Huntsmen anti-collision beacons flash (BeaconStrobe.cs; no-op without NX_SensorDeck_Beacon_L and _R)
+            if (NxOwn.Key == "huntsmen") Guard("DIRCM housing", () => DazzlerSkin.Install(harmony));
             Guard("Sensor glass", () => SensorGlassPatch.Apply(harmony));              // Huntsmen EOTS / DAS panes shift colour with the view angle (SensorGlass.cs; no-op without SGLASS_ markers)
             Guard("Gear lever", () => GearLeverPatch.Apply(harmony));               // Huntsmen D19 cockpit gear lever follows the landing-gear state (GearLever.cs; no-op without PIVOT_GearLever)
             Guard("Nose steer collar", () => NoseSteerCollarPatch.Apply(harmony));   // Huntsmen: the nose torque links' collar turns with the nose wheel steering (NoseSteerCollar.cs; no-op without GEAR_Nose_SteerCollar)
             Guard("Gear drop", () => GearDropPatch.Apply(harmony));                 // Huntsmen: a main leg breaks off when the engine part that carries it detaches (GearDrop.cs; no-op without GEARDROP.* markers)
+            Guard("Gear retract shrink", () => GearRetractShrinkPatch.Apply(harmony)); // Huntsmen: longer gear compresses early in retraction to fit existing wells (GearRetractShrink.cs; no-op without GEARSHRINK.* markers)
             Guard("Collider guard", () => ColliderGuardPatch.Apply(harmony));           // Huntsmen: own part colliders that sit 10 mm apart stop colliding (spark effect; ColliderGuard.cs; no-op without FIN_Fold_L)
             Guard("Release sequence", () => ReleaseSequencePatch.Apply(harmony));         // Huntsmen: bay-carried stores wait for their door and get an ejector, per mount (ReleaseSequence.cs; no-op without RELEASE.* markers)
             Guard("Bay interlock", () => BayInterlockPatch.Apply(harmony));            // Huntsmen: listed bay doors (and the stores behind them) stay shut while the gear is not locked up (BayInterlock.cs; no-op without BAYLOCK_* markers)
@@ -101,17 +140,21 @@ namespace NukeOps.NX
             Guard("Tail hook cover", () => TailHookCover.Apply(harmony));                // tail-hook cover door follows the stock hook (opens first, arm waits, closes after it is stowed; TailHookCover.cs; no-op without BAY_TailHook_Door*); built only with NXF_HOOKCOVER
 #endif
             Guard("Laser turret", () => LaserTurret.Apply(harmony));                  // Huntsmen: the belly laser turret's head follows the Laser's aim point through LASER_TurretYaw / LASER_TurretPitch (LaserTurret.cs; no-op without those pivots)
+            Guard("Side radar", () => SideRadarPatch.Apply(harmony));                 // Huntsmen: side-looking radars keep the main radar as Aircraft.radar and follow its on / off (SideRadar.cs; no-op without SIDERADAR_ objects)
             Guard("FCS shaper", () => FcsShaperPatch.Apply(harmony));              // Huntsmen: pitch input shaper around the stock flight-control filter (push scale, onset, alpha limit, feedforward; FcsShaper.cs; no-op without an FCSCFG_ marker)
 #if NXF_HADES
             Guard("Hades setting", () =>
             {
-                HadesAuto = Config.Bind(HadesDefence.Section, HadesDefence.Key, true, HadesDefence.Description);
+                HadesAuto = Config.Bind(HadesDefence.Section, HadesDefence.Key, false, HadesDefence.Description);
                 HadesAuto.SettingChanged += (s, e) => HadesDefence.OnSettingChanged();
             });
             Guard("Hades", () => HadesDefence.Apply(harmony));                 // Hades Missiles Defence, the laser engages missiles fired at this aircraft (HadesDefence.cs; no-op without the NXHADES marker); setting and patches only with NXF_HADES
 #endif
 #if NXF_HUNTSMEN_WEAPONS
+            Guard("Loading pictures", () => LoadingPictures.Apply(harmony));
+            Guard("Salvo locks", () => SalvoLocks.Apply(harmony));             // a salvo keeps its own copy of the pilot's locks, every launch logged (SalvoLocks.cs)
             Guard("Huntsmen weapons", () => HuntsmenWeapons.Apply(harmony));   // Huntsman bespoke weapons (Longspear dual-mode Mach-6, Hive+12 Darts dispenser, Dart fin swap, Shrike II 2-stage separation); built only with NXF_HUNTSMEN_WEAPONS
+            Guard("M92 Kestrel pod", () => { global::Kestrel.Logger = Logger; gameObject.AddComponent<global::Kestrel>(); });   // adds itself to the whole bay once the game's weapon list is up
 #endif
 #if NXF_RAILGUN
             Guard("Railgun pod", () => RailgunPod.Apply(harmony));             // Huntsmen Keel Railgun: pod deploys while selected (gear up), fires only out, draws the capacitor per shot (RailgunPod.cs; no-op without a RAILPOD_ marker); built only with NXF_RAILGUN
@@ -125,3 +168,4 @@ namespace NukeOps.NX
         }
     }
 }
+

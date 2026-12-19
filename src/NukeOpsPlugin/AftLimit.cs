@@ -114,6 +114,7 @@ namespace NukeOps.NX
                 foreach (var o in list) master.Add(o);                      // the full list the game built (empty entry, every weapon option)
                 Master.Add(sel, master);
             }
+            var weapons = loadout.mounts.ConvertAll(entry => entry.WeaponMount);
             int cur = dd.value;
             var curMount = cur >= 0 && cur < list.Count ? MountOf(list[cur]) : null;
             bool curEmpty = cur >= 0 && cur < list.Count && KindOf(list[cur]) == "Empty";
@@ -124,7 +125,7 @@ namespace NukeOps.NX
                 if (kind == "Weapon")
                 {
                     var m = MountOf(o);
-                    if (m != curMount && !Legal(cfg, loadout.weapons, sets.Length, idx, m)) continue;
+                    if (m != curMount && !Legal(cfg, weapons, sets.Length, idx, m)) continue;
                 }
                 else if (kind == "DifferentValues") continue;
                 keep.Add(o);
@@ -158,21 +159,23 @@ namespace NukeOps.NX
             if (prefab == null || requested == null) return;
             var cfg = For(prefab.transform);
             if (cfg == null) return;
-            int n = requested.weapons.Count;
+            var weapons = requested.mounts.ConvertAll(entry => entry.WeaponMount);
+            int n = weapons.Count;
             for (int guard = 0; guard < 32; guard++)
             {
-                Sums(cfg, requested.weapons, n, -1, null, out long f, out long a);
+                Sums(cfg, weapons, n, -1, null, out long f, out long a);
                 if (f <= cfg.Budget && a <= cfg.Budget) return;
                 int worst = -1; long worstCost = long.MinValue;
                 for (int i = 0; i < n; i++)
                 {
-                    var k = KeyOf(requested.weapons[i]);
+                    var k = KeyOf(weapons[i]);
                     if (k == null || !cfg.Cost.TryGetValue(i + "/" + k, out var t)) continue;
                     long c = Math.Max(t[0], t[1]);
                     if (c > worstCost) { worstCost = c; worst = i; }
                 }
                 if (worst < 0) return;
-                requested.weapons[worst] = null;
+                requested.mounts[worst] = Loadout.Mount.Empty;
+                weapons[worst] = null;
                 if (!loggedVet) { loggedVet = true; Plugin.Log.LogWarning($"Aft-CG limit: a requested {definition.name} loadout was over the budget; the costliest option was cleared"); }
             }
         }

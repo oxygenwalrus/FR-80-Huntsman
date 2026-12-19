@@ -169,7 +169,7 @@ namespace NukeOps.NX
                 var ac = indAircraft(__instance);
                 if (ac == null || !ByAircraft.TryGetValue(ac, out var d) || d == null) return;
                 var st = ac.weaponManager != null ? ac.weaponManager.currentWeaponStation : null;
-                if (st == null || st.WeaponInfo == null || !IsLaser(st)) return;
+                if (st == null || st.WeaponInfo == null || !IsHades(st)) return;
                 stockShort = st.WeaponInfo.shortName;
                 st.WeaponInfo.shortName = d.Cfg.hud;
                 __state = st.WeaponInfo;
@@ -192,7 +192,7 @@ namespace NukeOps.NX
             try
             {
                 var d = LocalPlayerDriver();
-                if (d == null || !IsLaser(weaponStation)) return;
+                if (d == null || !IsHades(weaponStation)) return;
                 var t = statusName(__instance);
                 if (t != null && t.text != d.Cfg.name) t.text = d.Cfg.name;
             }
@@ -207,13 +207,18 @@ namespace NukeOps.NX
             {
                 var d = LocalPlayerDriver();
                 var stns = d != null ? d.Aircraft.weaponStations : null;
-                if (stns == null || number < 0 || number >= stns.Count || !IsLaser(stns[number])) return;
+                if (stns == null || number < 0 || number >= stns.Count || !IsHades(stns[number])) return;
                 __instance.DisplayName = d.Cfg.name;
             }
             catch (Exception e) { nameBroken = true; Plugin.Log.LogWarning("Hades: radial menu name failed (stock name from now on): " + e.Message); }
         }
 
         internal static bool StationIsLaser(WeaponStation st) => IsLaser(st);
+
+        static bool IsHades(WeaponStation st) => IsLaser(st) && !IsPulse(st) && (st.WeaponInfo == null || st.WeaponInfo.name.IndexOf("medusa", StringComparison.OrdinalIgnoreCase) < 0);
+
+        // the second laser of the mount (LaserPulse.cs): its own station, its own name; the defence never fires it
+        internal static bool IsPulse(WeaponStation st) => st != null && st.WeaponInfo != null && st.WeaponInfo.name.IndexOf("_pulse", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     // the marker's values (the builder writes them from the data file; tools/nxs/hades_gate.py checks them against it)
@@ -266,6 +271,74 @@ namespace NukeOps.NX
         Aircraft key; WeaponManager keyWm;                // the dictionary keys, kept apart from Unity's null check for OnDestroy
 
         internal bool Engaging => target != null && Time.timeSinceLevelLoad - lastShot < Cfg.shown;
+        bool inShot;
+        internal bool Shooting => inShot || Engaging;       // the beam the laser is firing now is the defence's (steady), not a pilot's pulse (LaserPulse.cs)
+
+#if NXF_ARGUS
+        internal Missile EngagedMissile => Engaging ? target : null;
+        internal bool ReadTelemetry(out Transform mount, out bool capReady)
+        {
+            mount = null;
+            capReady = false;
+            if (!isActiveAndEnabled || broken || !HadesDefence.On) return false;
+            var station = LaserStation();
+            var laser = station != null ? LaserOf(station) : null;
+            if (laser == null) return false;
+            // The same gates Tick applies before it engages: report Off when Hades would not act.
+            var ac = Aircraft;
+            bool selected = wm != null && HadesDefence.StationIsLaser(wm.currentWeaponStation);
+            if (!selected && !Cfg.autoDeploy) return false;
+            if (selected && (wm.GetTargetList().Count > 0 || Time.timeSinceLevelLoad - pilotFire < Cfg.pilotYield)) return false;
+            bool podOut = pod == null || pod.PodOut;
+            if (podOut ? station.SafetyIsOn(ac) : ac.gearState != LandingGear.GearState.LockedRetracted) return false;
+            mount = laser.transform;
+            var supply = Aircraft.GetPowerSupply();
+            capReady = supply != null && supply.GetCharge() >= Cfg.startCharge;
+#if NXF_HADES
+            if (LaserPulse.Recovering(Aircraft)) capReady = false;     // Tick holds off then too
+#endif
+            return true;
+        }
+
+        internal bool Fitted => LaserStation() != null;             // a laser is in this loadout
+
+#if NXF_HADES
+        // for ARGUS: the pause after a pilot's pulse, and whether the pulse laser is still recharging
+        internal bool Recovering
+        {
+            get { return LaserStation() != null && LaserPulse.Recovering(Aircraft); }
+        }
+
+        internal bool PulseRecharging(out bool selected)
+        {
+            selected = wm != null && HadesDefence.IsPulse(wm.currentWeaponStation);
+            return LaserStation() != null && LaserPulse.Recharging(Aircraft);
+        }
+#endif
+
+        internal bool ReadEnvelope(Transform mount, Missile missile, out bool masked)
+        {
+            Measure(Aircraft.transform, mount, missile, out var candidate);
+            var limits = Cfg.limits;
+            masked = candidate.distance <= limits.maxRange && candidate.closing > 0f
+                && (candidate.offNose > limits.maxOffNose || Math.Abs(candidate.azimuth) > limits.maxYaw
+                    || candidate.elevation > limits.maxUp || candidate.elevation < -limits.maxDown);
+            return HadesRules.InLimits(candidate, limits);
+        }
+
+        /// <summary>For the defence ladder: inside the laser's arc with line of sight, at any range; laserIn = seconds until it
+        /// is inside the range (0 inside). Beyond the range the line of sight is not cast: it is checked when it gets there.</summary>
+        internal bool ReadArc(Transform mount, Missile missile, out float laserIn)
+        {
+            Measure(Aircraft.transform, mount, missile, out var candidate);
+            var limits = Cfg.limits;
+            if (candidate.distance <= limits.maxRange) { laserIn = 0f; return HadesRules.InLimits(candidate, limits); }
+            laserIn = candidate.closing > 1f ? (candidate.distance - limits.maxRange) / candidate.closing : float.PositiveInfinity;
+            candidate.distance = limits.maxRange;
+            candidate.lineOfSight = true;
+            return HadesRules.InLimits(candidate, limits);
+        }
+#endif
 
         internal void Init(Aircraft ac, HadesConfig cfg)
         {
@@ -290,14 +363,14 @@ namespace NukeOps.NX
 
         internal void NotePilotFire()
         {
-            if (wm != null && HadesDefence.StationIsLaser(wm.currentWeaponStation)) pilotFire = Time.timeSinceLevelLoad;
+            if (wm != null && HadesDefence.StationIsLaser(wm.currentWeaponStation)) { pilotFire = Time.timeSinceLevelLoad; lastShot = -100f; }
         }
 
         WeaponStation LaserStation()
         {
             var stns = Aircraft.weaponStations;
             if (stns == null) return null;
-            for (int i = 0; i < stns.Count; i++) if (HadesDefence.StationIsLaser(stns[i])) return stns[i];
+            for (int i = 0; i < stns.Count; i++) if (HadesDefence.StationIsLaser(stns[i]) && !HadesDefence.IsPulse(stns[i])) return stns[i];   // the steady laser
             return null;
         }
 
@@ -322,7 +395,8 @@ namespace NukeOps.NX
             var st = LaserStation();
             if (st == null) { Release(); return; }                                    // no laser in this loadout
             float now = Time.timeSinceLevelLoad;
-            bool selected = wm != null && wm.currentWeaponStation == st;
+            bool mine = wm != null && wm.currentWeaponStation == st;                      // the station the defence sends to is the selected one
+            bool selected = wm != null && HadesDefence.StationIsLaser(wm.currentWeaponStation);   // either laser: they share the turret
             bool pilotOwns = selected && (wm.GetTargetList().Count > 0 || now - pilotFire < Cfg.pilotYield);
             if (pilotOwns) { Drop(); return; }                                              // the pilot's laser: send nothing, keep nothing
             if (!selected && !Cfg.autoDeploy) { Refuse(RNotSelected, 0f); Release(); return; }   // DEC-0288 b: only while the laser is selected
@@ -331,6 +405,10 @@ namespace NukeOps.NX
             if (podOut ? st.SafetyIsOn(ac) : ac.gearState != LandingGear.GearState.LockedRetracted) { Refuse(ac.gearState != LandingGear.GearState.LockedRetracted ? RGear : RGround, 0f); Release(); return; }
             var laser = LaserOf(st);
             if (laser == null) { Release(); return; }
+
+#if NXF_HADES
+            if (LaserPulse.Recovering(ac)) { Refuse(RPulse, 0f); Release(); return; }         // just after a pilot's pulse
+#endif
 
             var ps = ac.GetPowerSupply();
             float charge = ps != null ? ps.GetCharge() : 0f;
@@ -343,7 +421,18 @@ namespace NukeOps.NX
             }
             if (target != null && !StillValid(ac.transform, laser.transform, target, charge)) { StopBeam(st, laser, now); target = null; lockSince = -1f; }
             Refuse(chargeBlocked && target == null ? RCharge : 0, charge);                  // hotfix pod_lockout: every refusal is logged once when it starts and once when it ends
-            if (target == null) { Release(now - lastThreat < Cfg.stowAfter); return; }   // no threat in limits: stop; the pod stays out stow_after s after the last one
+            if (target == null)                                                           // no threat in limits
+            {
+#if NXF_ARGUS
+                if (Cfg.autoDeploy && pod != null && Approaching(ac.transform, laser.transform))
+                {
+                    lastThreat = now;                                                     // coming: get the pod out before it is in range
+                    if (!deployHeld) { pod.SetDeployRequest(HadesDefence.MarkerName, true); deployHeld = true; }
+                }
+#endif
+                Release(now - lastThreat < Cfg.stowAfter);                                // stop; the pod stays out stow_after s after the last one
+                return;
+            }
             lastThreat = now;
 
             if (Cfg.autoDeploy && pod != null && !deployHeld) { pod.SetDeployRequest(HadesDefence.MarkerName, true); deployHeld = true; }
@@ -353,14 +442,16 @@ namespace NukeOps.NX
                 if (now >= nextSend)
                 {
                     if (sends >= Cfg.resendTries) { Release(); return; }      // the server never echoed it: give up on this missile until an assessment picks one again
-                    Send(st, target, selected); nextSend = now + Cfg.resend; sends++;
+                    Send(st, target, mine); nextSend = now + Cfg.resend; sends++;
                 }
                 return;
             }
             if (!podOut) { lockSince = -1f; return; }
             if (lockSince < 0f) { lockSince = now; sends = 0; }
             if (now - lockSince < Cfg.lockTime || !st.Ready()) return;
-            st.Fire(ac, target);                                                          // the trigger's own call: safety, Laser.Fire, firing state
+            inShot = true;
+            try { st.Fire(ac, target); }                                                  // the trigger's own call: safety, Laser.Fire, firing state
+            finally { inShot = false; }
             if (now - lastShot >= Cfg.shown) Report();             // a new burst: tell the pilot once
             lastShot = now;
         }
@@ -378,6 +469,9 @@ namespace NukeOps.NX
                     var m = known[i];
                     if (!IsThreat(m)) continue;
                     Measure(body, mount, m, out buf[n]);
+#if NXF_ARGUS
+                    buf[n].softKill = ArgusAutoCm.Beats(Aircraft, m);
+#endif
                     bufMissile[n] = m;
                     if (m == target) current = n;
                     n++;
@@ -390,6 +484,20 @@ namespace NukeOps.NX
             if (next != target) { target = next; lockSince = -1f; nextSend = 0f; sends = 0; }
             for (int i = 0; i < n; i++) bufMissile[i] = null;
         }
+
+#if NXF_ARGUS
+        bool Approaching(Transform body, Transform mount)
+        {
+            var known = Aircraft.GetMissileWarningSystem()?.knownMissiles;
+            for (int i = 0; known != null && i < known.Count; i++)
+            {
+                if (!IsThreat(known[i])) continue;
+                Measure(body, mount, known[i], out var c);
+                if (HadesRules.PreDeploy(c, Cfg.limits)) return true;
+            }
+            return false;
+        }
+#endif
 
         // the vanilla point-defence test (Turret.AssessTargetPriority, onlyDefensive): a missile whose target is this aircraft
         bool IsThreat(Missile m) => m != null && !m.disabled && m.targetID == Aircraft.persistentID;
@@ -406,6 +514,9 @@ namespace NukeOps.NX
         // every machine; a missile simulated elsewhere has no meaningful local rigidbody velocity); the aircraft's own is its rigidbody's (it is simulated here).
         void Measure(Transform body, Transform mount, Missile m, out HadesCandidate c)
         {
+#if NXF_ARGUS
+            c.softKill = false;
+#endif
             Vector3 from = mount.position;
             Vector3 r = m.transform.position - from;
             float dist = r.magnitude;
@@ -454,7 +565,7 @@ namespace NukeOps.NX
         // Why the automatic mode is not engaging (hotfix pod_lockout: the flight log must show it). One code at a time, written to the log only when it changes (nothing per frame):
         // 0 = nothing holds it, RGear = the gear is not locked up, RGround = the game's ground safety, RNotSelected = the laser is not selected and auto_deploy is 0,
         // RCharge = a missile is in limits but the capacitor is below the start charge.
-        const int RGear = 1, RGround = 2, RNotSelected = 3, RCharge = 4;
+        const int RGear = 1, RGround = 2, RNotSelected = 3, RCharge = 4, RPulse = 5;
         int refusal;
         bool chargeBlocked;
 
@@ -469,8 +580,9 @@ namespace NukeOps.NX
                 case RGear: Plugin.Log.LogInfo($"Hades on {ac.name}: held off, the gear is {gear} (it needs LockedRetracted)"); break;
                 case RGround: Plugin.Log.LogInfo($"Hades on {ac.name}: held off, the game's ground safety is on (radar altitude under 0.5 m)"); break;
                 case RNotSelected: Plugin.Log.LogInfo($"Hades on {ac.name}: held off, the laser is not selected and the pod does not deploy on a threat"); break;
+                case RPulse: Plugin.Log.LogInfo($"Hades on {ac.name}: held off, recovering after a pulse"); break;
                 case RCharge: Plugin.Log.LogInfo($"Hades on {ac.name}: a missile is in limits but the charge is {charge:P0}, under the {Cfg.startCharge:P0} needed to start; not engaging"); break;
-                default: Plugin.Log.LogInfo($"Hades on {ac.name}: no longer held off (was {(was == RGear ? "gear" : was == RGround ? "ground safety" : was == RNotSelected ? "not selected" : "charge")}); gear {gear}, charge {charge:P0}"); break;
+                default: Plugin.Log.LogInfo($"Hades on {ac.name}: no longer held off (was {(was == RGear ? "gear" : was == RGround ? "ground safety" : was == RNotSelected ? "not selected" : was == RPulse ? "pulse recovery" : "charge")}); gear {gear}, charge {charge:P0}"); break;
             }
         }
 
@@ -503,7 +615,7 @@ namespace NukeOps.NX
         {
             bool clear = sentTarget && wm != null && wm.GetTargetList().Count == 0;
             target = null; lockSince = -1f; sentTarget = false;
-            if (clear) { var st = LaserStation(); if (st != null) Send(st, null, true); sentTarget = false; lastShot = -100f; }
+            if (clear) { var st = LaserStation(); if (st != null) Send(st, null, wm.currentWeaponStation == st); sentTarget = false; lastShot = -100f; }
             if (deployHeld && pod != null) pod.SetDeployRequest(HadesDefence.MarkerName, false);
             deployHeld = false;
         }

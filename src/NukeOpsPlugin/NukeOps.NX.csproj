@@ -42,6 +42,7 @@
   </ItemGroup>
   <ItemGroup Condition="'$(NobpPath)' != ''">
     <!-- Blueprinter picks up resources whose name ends in .nobp -->
+    <EmbeddedResource Include="TacSector.txt" LogicalName="Huntsmen.TacSector" />
     <EmbeddedResource Include="$(NobpPath)" LogicalName="$(NxResourceName)" />
   </ItemGroup>
   <!-- the plugin GUID and title are attribute arguments, so they must be constants: written into a generated source file from the properties above -->
@@ -60,5 +61,8 @@
   <Target Name="RequireBundle" BeforeTargets="Build" Condition="'$(Configuration)' == 'Release'">
     <Error Condition="'$(NobpPath)' == '' Or !Exists('$(NobpPath)')" Text="Release build needs -p:NobpPath=&lt;built .nobp&gt; (tools/Build-NX.ps1 passes it)" />
   </Target>
+  <ItemGroup>
+    <EmbeddedResource Include="Dazzlers.bin" LogicalName="Huntsman.Dazzlers" />
+  </ItemGroup>
 </Project>
 

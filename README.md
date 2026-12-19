@@ -3,7 +3,7 @@
 A single-seat sixth-generation stealth fighter for **Nuclear Option**, added through the Blueprinter modding framework.
 By **Nomad**.
 
-**Release candidate 1** (version 0.4.86), built for Nuclear Option 0.34.6. This is a pre-release.
+**Version 0.5.24** (flight-test build), built for Nuclear Option 0.35. This is a pre-release. What's new: `RELEASE-NOTES-0.5.24.md`.
 
 ## What it adds
 
@@ -12,7 +12,9 @@ By **Nomad**.
   options (nothing from that pack is included here).
 - Folding tail fins, a tail hook with its cover door, landing gear, and bay doors that wait for the gear. The main bay doors fold in two leaves.
 - A belly laser turret (Hades) that also defends against incoming missiles.
-- Spawns on land bases and, if the Aryx Supercarrier mod is installed, on its fixed-wing hangars (not the helicopter deck).
+- Side-looking radars, a TAC map, the D19 see-through visor and the ARGUS / TALOS combat and missile-defence assistant.
+- DIRCM turrets against heat seekers and the ECHO towed radar decoy.
+- Spawns on land bases and, if their mods are installed, on the Aryx Supercarrier, the Aryx Helion-class carrier and p2082's Aethel Class carrier.
 - Several liveries.
 
 ## Weapons included
@@ -27,10 +29,14 @@ These are part of the one DLL and appear in the loadout menu; no second mod is n
 | Maul-250 | smaller Maul, more per bay |
 | Maul-P | 950 kg bunker buster |
 | Sea Wraith | stealth anti-ship and land-attack cruise missile, 150 km |
+| M92 Kestrel | whole-bay pod with 92 Dart II rounds (aircraft, incoming missiles, light vehicles) |
+| Helios, Helios-M, Helios-N | two-stage missile; six datalink re-entry vehicles; nuclear variant |
+| Stealth Jammer Pod | low-observable jammer for the wing pylons |
+| Hades / Medusa | belly lasers, continuous or pulse fire |
 
 ## Install
 
-Needs BepInEx 5 and [Blueprinter](https://github.com/nikkorap/NOBlueprinter-Releases/blob/main/README.md) (`com.nikkorap.blueprinter`) 2.0.1 or newer.
+Needs BepInEx 5 and [Blueprinter](https://github.com/nikkorap/NOBlueprinter-Releases/blob/main/README.md) (`com.nikkorap.blueprinter`) 2.2.0 or newer.
 
 By hand: put the DLL from the release page in its own folder under
 `<Nuclear Option>\BepInEx\plugins\com.nikkorap.blueprinter\addons\nukeops.huntsmen\`
@@ -44,17 +50,18 @@ start. Section **Hades Missiles Defence**:
 
 | Setting | Default | What it does |
 |---|---|---|
-| Automatic missile defence | on | The belly laser engages missiles fired at this aircraft (missiles only, no other targets). **Single player only:** it never runs in multiplayer. Manual use of the laser is unchanged. |
+| Automatic missile defence | **off** | The belly laser engages missiles fired at this aircraft (missiles only, no other targets). **Single player only:** it never runs in multiplayer. Manual use of the laser is unchanged. |
 
 Section **Cockpit Screens**:
 
 | Setting | Default | What it does |
 |---|---|---|
-| Custom radar screen (WIP) | **off** | Uses the work-in-progress custom tactical radar map instead of the vanilla radar screen. Takes effect at once. |
+| Custom radar screen | on | Uses the custom TAC map instead of the vanilla radar screen. Takes effect at once. |
 
-## Known issues in RC1
+## Known issues
 
-- This version (0.4.86) has not been flown yet by the author, so reports from testers are very welcome. The Supercarrier spawn has not been checked in game.
+- This is a single-player flight-test build; multiplayer and the carrier spawns have not been checked in game. Reports from testers are very welcome.
+- The model in `model/` is still the RC1 airframe; the released DLL carries the newer one.
 - Small see-through spots remain from some angles around the exhaust, around the cockpit and on a damaged airframe.
 
 ## Model and liveries
@@ -80,11 +87,9 @@ The aircraft bundle is not in `src/`: it is the `NukeOps_Huntsmen.nobp` resource
 that file extracted:
 
 ```
-dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.4.86 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER%3BNXF_HUNTSMEN_WEAPONS"
+dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.5.24 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER%3BNXF_HUNTSMEN_WEAPONS%3BNXF_ARGUS%3BNXF_ECHO"
 ```
 
-Adding `-p:SourceRevisionId=52d514c615e4e9807fbfc98ed0ce60f1a36c1b6c` reproduces the 0.4.86 DLL byte for byte
-(.NET SDK 8.0.418).
 
 ## AI assistance
 
@@ -94,5 +99,7 @@ started as models generated with Meshy.
 ## Licence
 
 Code: MIT (`LICENSE`). Models, textures and artwork: CC BY 4.0 (`LICENSE-ASSETS`, which also lists third-party terms).
+
+The D19 visor adapts parts of NO-VISR by Astervolans (MIT, with permission); see `src/NukeOpsPlugin/DasAssets/NOTICE.txt`.
 
 Not affiliated with the developers of Nuclear Option.

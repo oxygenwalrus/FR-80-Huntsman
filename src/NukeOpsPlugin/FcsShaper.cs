@@ -40,6 +40,9 @@ namespace NukeOps.NX
         // the numbers and the running state live in PluginRules.cs (FcsParams / FcsState / FcsLaw: pure, tested against the offline mirror); this component reads the game and calls the law
         internal readonly FcsParams P = new FcsParams();
         internal readonly FcsState S = new FcsState();
+#if NXF_ARGUS
+        internal ArgusHandling Handling;
+#endif
         bool filterRanPrev = true;
         float cornerSpeed = -1f;
         float lastPre = -1f, lastPost = -1f;    // Time.fixedTime of the last prefix / postfix pass (one each per step)
@@ -71,10 +74,17 @@ namespace NukeOps.NX
             var s = ac.gameObject.AddComponent<FcsShaper>();
             s.aircraft = ac;
             if (!s.P.Parse(cfg)) { Destroy(s); Plugin.Log.LogWarning($"FCS shaper on {ac.name}: marker {cfg} not readable; stock filter"); return; }
+#if NXF_ARGUS
+            s.Handling = new ArgusHandling(cfg);
+#endif
             var jets = ac.GetComponentsInChildren<Turbojet>(true);
             float tvSum = 0f;                                                // read only: the built nozzles (the bundle gate requires 0 for the Huntsmen)
             foreach (var j in jets) if (tvField != null) { var v = tvField(j); tvSum += Mathf.Abs(v.x) + Mathf.Abs(v.y) + Mathf.Abs(v.z); }
             var cf = ac.GetControlsFilter();
+#if NXF_ARGUS
+            // The game can reparent physics components after Awake. Keep the known owner.
+            if (cf != null) { byControls.Remove(cf); byControls.Add(cf,s); }
+#endif
             string path = FcsShaperPatch.EnsurePatched(cf);
             Plugin.Log.LogInfo($"FCS shaper on {ac.name}: {path}, ground limit {(s.P.groundPitchMax > 0f ? "live" : "off")}, assist-independent protections on " +
                 $"(push x{s.P.pushScale}, onset {s.P.onsetPerSec}/s, g {s.P.nNeg}..{s.P.nPos}, alpha {s.P.alphaMin}..{s.P.alphaMax} / off {s.P.alphaMaxOff}, feedforward {s.P.ffGain}, " +
@@ -96,10 +106,15 @@ namespace NukeOps.NX
             return !(aircraft.speed < ms) && !(aircraft.radarAlt < ma);
         }
 
+        Vector3 raw056, shaped056;
+        float nextSample056;
+        bool assist056;
         void Before(ControlsFilter cf, ControlInputs inputs, bool flightAssist)
         {
             var ac = aircraft;
             float dt = Time.fixedDeltaTime;
+            raw056 = new Vector3(inputs.pitch, inputs.roll, inputs.yaw);
+            assist056 = flightAssist;
             bool assist = flightAssist || ac.IsAutoHoverEnabled();                  // FlyByWire.Filter does the same
             bool runs = FilterRuns(cf);
             var fbw = cf.GetFlyByWire();
@@ -114,8 +129,20 @@ namespace NukeOps.NX
             float alpha = -Mathf.Atan2(v.y, v.z) * Mathf.Rad2Deg;                   // + when the velocity is below the nose (sim: atan2(-v.y, v.z))
             float n = Vector3.Dot(ac.accel + Vector3.up, ac.transform.up);            // normal load factor (Aircraft.accel is in g; the game's GLimiter reads it so)
             float pitch = inputs.pitch, roll = inputs.roll;
+#if NXF_ARGUS
+            Handling.Sample(ac);
+            float yaw = inputs.yaw;
+            Handling.Shape(P, ac.speed, ac.radarAlt, alpha, n, assist, dt, ref pitch, ref roll, ref yaw);
+            inputs.yaw = yaw;
+#endif
             FcsLaw.Before(P, S, ac.speed, alpha, n, dt, assist, ref pitch, ref roll);   // items 1-5 (PluginRules.cs)
+#if NXF_ARGUS
+            Handling.ScheduleLift(pitch);
+            if (Handling.Slide > 0 && alpha > 72)
+                pitch = Mathf.Max(pitch, Mathf.InverseLerp(72, 79, alpha));
+#endif
             inputs.pitch = pitch; inputs.roll = roll;
+            shaped056 = new Vector3(pitch, roll, inputs.yaw);
         }
 
         void After(ControlsFilter cf, ControlInputs inputs)
@@ -126,14 +153,33 @@ namespace NukeOps.NX
             bool ran = fbw != null && FilterRuns(cf);
             if (ran && cornerSpeed <= 0f) cornerSpeed = fbw.GetParameters().Item2[2];     // FlyByWire.cornerSpeed (GetParameters slot 2)
             float num2 = cornerSpeed > 0f ? ac.speed * ac.speed * ac.airDensity / Mathf.Max(cornerSpeed * cornerSpeed * 1.225f, 1f) : 0f;
+#if NXF_ARGUS
+            Handling.Corner = cornerSpeed * Mathf.Sqrt(1.225f / Mathf.Max(.01f, ac.airDensity));
+#endif
             bool ff = S.active && P.ffGain > 0f && ran && fbw.Enabled;
             float remap = ff ? fbw.GetRemapFactor() : 0f;
             float theta = Mathf.Asin(Mathf.Clamp(ac.transform.forward.y, -1f, 1f)) * Mathf.Rad2Deg;
             float radar = ac.radarAlt;
             float vy = P.groundPitchMax > 0f && radar < P.groundAlt ? ac.rb.velocity.y : 0f;
             float pitch = inputs.pitch;
+#if NXF_ARGUS
+            // Give the shaped recovery command priority when leaving a slide.
+            if (Handling.Slide > 0 && S.shaped > pitch)
+                pitch = Mathf.Lerp(pitch, S.shaped, Handling.Slide * Mathf.InverseLerp(12, 30, Handling.Alpha));
+            // Arrest the pitch-down overshoot at the end of a fast recovery.
+            if (Handling.Slide > 0 && S.aDot < -15 && Handling.Alpha < 28)
+                pitch = Mathf.Clamp(pitch - .65f * Handling.RecoveryDamping(S.aDot), -1, 1);
+            // Relax stock pitch damping before applying the ground and throw protections.
+            if (S.active && ran && radar > 10 && Handling.DampingLoss > 0)
+                pitch = Mathf.Lerp(pitch, S.shaped, Handling.DampingLoss);
+#endif
             FcsLaw.After(P, S, ref pitch, ran, ff, remap, num2, radar, theta, vy, dt);      // items 6-8 (PluginRules.cs)
             inputs.pitch = pitch;
+            if (Time.fixedTime >= nextSample056)
+            {
+                nextSample056 = Time.fixedTime + .1f;
+                Systems056.Flight(ac, assist056, raw056, shaped056, new Vector3(inputs.pitch, inputs.roll, inputs.yaw));
+            }
         }
 
         internal static void Prefix(ControlsFilter cf, ControlInputs inputs, bool flightAssist)

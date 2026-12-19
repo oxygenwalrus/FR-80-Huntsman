@@ -46,7 +46,18 @@ namespace NukeOps.NX
             return looks[r] ?? (looks[r] = new Look { col = Col($"threats.{st}.colour"), line = F($"threats.{st}.line") != 0f, blink = F($"threats.{st}.blink") != 0f, word = S($"threats.{st}.word"), thrKind = "T_thr_" + st });
         }
 
-        sealed class Thr { public Unit u; public float seen = -1e9f, detected = -1e9f, target = -1e9f, launch = -1e9f; public Vector3 lastPos; public bool hasLastPos, lastKnown; }
+        sealed class Thr
+        {
+            public Unit u;
+            public float seen = -1e9f, detected = -1e9f, target = -1e9f, launch = -1e9f;
+#if !NXF_ARGUS
+            public Vector3 lastPos;
+            public bool hasLastPos, lastKnown;
+#else
+            public Vector3 heldPos;
+            public float heldAt = -1e9f;
+#endif
+        }
         readonly Dictionary<Unit, Thr> thr = new Dictionary<Unit, Thr>();
         readonly Dictionary<Unit, float> jam = new Dictionary<Unit, float>();
         readonly List<(Thr t, string st, float brg, Vector2 p, bool known)> live = new List<(Thr, string, float, Vector2, bool)>();
@@ -70,6 +81,17 @@ namespace NukeOps.NX
         int lastRngKey = int.MinValue, lastAltKey = int.MinValue, lastMachKey = int.MinValue, lastVcKey = int.MinValue, lastDlzRngKey = int.MinValue;
         int lastRwrKey = int.MinValue, lastHadesKey = int.MinValue, lastTcntKey = int.MinValue;
         int lastB1 = -1, lastB2 = -1;
+#if NXF_ARGUS
+        TalosScope talosScope;
+        OrdnanceStrip ordnanceStrip;
+
+        TalosBus ActiveTalos()
+        {
+            var bus = TalosBus.Local;
+            return bus != null && bus.Owns(ac) ? bus : null;
+        }
+        TalosBus BearingTalos() => TalosBus.PassiveFor(ac);
+#endif
         string lastTgtTxt;
 
         // ------------------------------------------------------------------------------------------------ parameters
@@ -452,6 +474,9 @@ namespace NukeOps.NX
                 bool inRmax = distM >= rMin && distM <= rMax;
                 CueKind cueIdx = (inRne && aligned && !safeOn) ? CueKind.Shoot : (inRmax ? CueKind.InRng : (!aligned ? CueKind.Hold : CueKind.Out));
                 caretIm.color = Col(cueIdx == CueKind.Shoot ? "dlz.caret_shoot" : (cueIdx == CueKind.InRng ? "dlz.caret_inrng" : "dlz.caret_out"));
+#if NXF_ARGUS
+                ActiveTalos()?.SetShoot(pdt, tp3, (int)cueIdx, aligned, inRmax, distM, rMin, rNe, rMax, wi, seen, vcMps, aspIdx);
+#endif
                 if (cueIdx != lastCue)
                 {
                     lastCue = cueIdx;
@@ -522,12 +547,30 @@ namespace NukeOps.NX
 
             HadesDefence.ByAircraft.TryGetValue(ac, out var hd);
             int hKey = hd == null ? 0 : (hd.Engaging ? 2 : 1);
+#if NXF_ARGUS
+            var bus = ActiveTalos();
+            if (bus != null) hKey = (int)bus.Talos.Hades;
+#endif
             if (hKey != lastHadesKey)
             {
                 lastHadesKey = hKey;
-                string hk = hKey == 2 ? "act" : (hKey == 1 ? "rdy" : "off");
+                string hk = hKey == 2 ? "act" : hKey == 1 ? "rdy" : "off";
                 hdF.color = Col($"bot_bar.hades_{hk}_fill"); hdB.color = Col($"bot_bar.hades_{hk}_line");
                 if (hdTxt != null) { HuntsmenTextFit.Apply(hdTxt, "cp.hades", S($"bot_bar.hades_{hk}_word")); hdTxt.color = Col($"bot_bar.hades_{hk}_text"); }
+#if NXF_ARGUS
+                if (hKey >= (int)TalosHadesStatus.Masked)
+                {
+                    Color warning = hKey == (int)TalosHadesStatus.Saturated ? ArgusHmd.Red : ArgusHmd.Amber;
+                    hdB.color = warning;
+                    if (hdTxt != null)
+                    {
+                        string label = hKey == (int)TalosHadesStatus.Masked ? "MASKED" :
+                            hKey == (int)TalosHadesStatus.LowCap ? "LOW CAP" : "SAT";
+                        HuntsmenTextFit.Apply(hdTxt, "cp.hades", label);
+                        hdTxt.color = warning;
+                    }
+                }
+#endif
             }
 
             int tCnt = lockBuf.Count;
@@ -739,6 +782,9 @@ namespace NukeOps.NX
         (int msl, bool hasGuide, int activeThr) Threats(float now)
         {
             var hq = ac.NetworkHQ;
+#if NXF_ARGUS
+            var talosBus = ActiveTalos();
+#endif
             var mw = ac.GetMissileWarningSystem();
             int msl = 0;
             bool hasPitbull = false; float pitbullDistSq = 1e9f, pitbullBrg = 0f;
@@ -803,6 +849,14 @@ namespace NukeOps.NX
                 if (st != "memory") activeNonMem++;
                 bool known = hq != null && hq.trackingDatabase.TryGetValue(t.u.persistentID, out var ti) && ti != null;
                 Vector3 pos3;
+#if NXF_ARGUS
+                float reportedBearing = 0;
+                TalosBus.TryTrack(ac, t.u, out pos3, out _);
+                if (known) { t.heldPos = pos3; t.heldAt = now; }
+                else if (now - t.heldAt < F("threats.memory.hold_s")) { pos3 = t.heldPos; known = true; }   // stays put, no jump to the ring
+                var bearingBus = talosBus ?? BearingTalos();
+                if (!known && (bearingBus == null || !bearingBus.TryBearing(t.u, out reportedBearing))) continue;
+#else
                 if (st != "memory" || !t.hasLastPos)
                 {
                     pos3 = known ? hq.trackingDatabase[t.u.persistentID].GetPosition().AsVector3() : t.u.GlobalPosition().AsVector3();
@@ -813,7 +867,12 @@ namespace NukeOps.NX
                     pos3 = known ? hq.trackingDatabase[t.u.persistentID].GetPosition().AsVector3() : t.lastPos;
                     known = known || t.lastKnown;
                 }
+#endif
+#if NXF_ARGUS
+                float brg = known ? Bearing(pos3) : reportedBearing;
+#else
                 float brg = Bearing(pos3);
+#endif
                 Vector2 p;
                 if (known)
                 {
@@ -841,7 +900,8 @@ namespace NukeOps.NX
             int cap = Mathf.RoundToInt(F("threats.max"));
             if (live.Count > cap) live.RemoveRange(cap, live.Count - cap);
 
-            bool blinkOn = Mathf.Repeat(now * F("threats.blink_hz"), 1f) < 0.5f;
+            const float pulseFloor = 0.55f;                                   // a launch breathes; it never vanishes
+            float pulse = Mathf.Lerp(pulseFloor, 1f, 0.5f + 0.5f * Mathf.Cos(now * F("threats.blink_hz") * Mathf.PI));
             float la = F("threats.line_alpha");
             for (int k = 0; k < live.Count; k++)
             {
@@ -850,8 +910,9 @@ namespace NukeOps.NX
                 if (lk.line) { var lc = lk.col; lc.a *= la; Line("T_line", c, x.p, lc); }
                 var r = (RectTransform)Take(lk.thrKind).transform;
                 Put(r, x.p);
-                bool vis = !lk.blink || blinkOn;
-                r.GetComponent<Image>().enabled = vis;
+                var img = r.GetComponent<Image>();
+                img.enabled = true;
+                var ic = img.color; ic.a = lk.col.a * (lk.blink ? pulse : 1f); img.color = ic;
                 var lab = r.Find("lab").GetComponent<Text>();
                 HuntsmenTextFit.Apply(lab, "cp.thr.lab", Code(x.t.u));
                 if (wideZoomOk)
@@ -875,7 +936,15 @@ namespace NukeOps.NX
             foreach (var kv in jam)
             {
                 if (kv.Key == null || now - kv.Value > jh) { dropBuf.Add(kv.Key); continue; }
+#if NXF_ARGUS
+                float jamBearing;
+                var jamBus = talosBus ?? BearingTalos();
+                if (TalosBus.TryTrack(ac, kv.Key, out var jamPosition, out _)) jamBearing = Bearing(jamPosition);
+                else if (jamBus == null || !jamBus.TryBearing(kv.Key, out jamBearing)) continue;
+                var end = OnBearing(jamBearing, ewR);
+#else
                 var end = OnBearing(Bearing(kv.Key.GlobalPosition().AsVector3()), ewR);
+#endif
                 var jr = Take("T_jam");
                 var r = (RectTransform)jr.transform; var d = end - c;
                 Put(r, c); r.sizeDelta = new Vector2(d.magnitude, r.sizeDelta.y);
@@ -888,6 +957,10 @@ namespace NukeOps.NX
             var topRadar = default((Thr t, string st, float brg, Vector2 p, bool known));
             if (sr >= 0) for (int i = 0; i < live.Count; i++) if (Rank(live[i].st) >= sr && (live[i].st != "launch" || now - live[i].t.target < guideHold || hasSarh)) { topRadar = live[i]; break; }
             bool radarNotch = F("notch.on") != 0f && (hasPitbull || hasGuide || hasSarh || topRadar.t != null);
+#if NXF_ARGUS
+            var shared = talosBus != null ? talosBus.Talos : default;
+            if (talosBus != null) radarNotch = F("notch.on") != 0f && shared.Notch;
+#endif
             bool irBanner = F("notch.on") != 0f && !radarNotch && hasIr;
             bool showNotch = radarNotch || irBanner;
             notchShow = showNotch;
@@ -899,7 +972,12 @@ namespace NukeOps.NX
             if (nbox.activeSelf != showNotch) nbox.SetActive(showNotch);
             if (radarNotch)
             {
+#if NXF_ARGUS
+                float nBrg = talosBus != null ? TalosRules.Heading(shared.NotchLeft + 90f) :
+                    hasPitbull ? pitbullBrg : topRadar.t != null ? topRadar.brg : hasGuide ? guideBrg : sarhBrg;
+#else
                 float nBrg = hasPitbull ? pitbullBrg : (topRadar.t != null ? topRadar.brg : (hasGuide ? guideBrg : (sarhOwner != null && !sarhOwner.disabled ? Bearing(sarhOwner.GlobalPosition().AsVector3()) : sarhBrg)));
+#endif
                 notch.localRotation = Quaternion.Euler(0f, 0f, -(nBrg - hdg));
                 int b1 = Mathf.RoundToInt(Mathf.Repeat(nBrg + 90f, 360f)) % 360, b2 = Mathf.RoundToInt(Mathf.Repeat(nBrg + 270f, 360f)) % 360;
                 if (b1 != lastB1 || b2 != lastB2 || irBanner) { lastB1 = b1; lastB2 = b2; Set("cp.notch", S("notch.word") + " " + b1.ToString("000") + "/" + b2.ToString("000")); }
@@ -911,6 +989,15 @@ namespace NukeOps.NX
             else { if (lastB1 != -1) Set("cp.notch", ""); lastB1 = lastB2 = -1; notchPhase = -1; }
             notchPhase = -1;
             NotchPhase(now);
+#if NXF_ARGUS
+            if (talosBus != null && talosScope == null && tx.TryGetValue("cp.notch", out var scopeText))
+                talosScope = new TalosScope(plotRt, scopeText.font, ToPlot, Line);
+            talosScope?.Draw(talosBus, c, ewR, false);
+            if (talosBus != null && ordnanceStrip == null && tx.TryGetValue("cp.notch", out var stripText))
+                ordnanceStrip = new OrdnanceStrip(plotRt, stripText.font, ToPlot, Line);
+            if (talosBus != null) talosBus.Ordnance.Refresh(ac);
+            ordnanceStrip?.Draw(talosBus?.Ordnance, c, ewR);
+#endif
 
             return (msl, hasActiveLock, activeNonMem);
         }

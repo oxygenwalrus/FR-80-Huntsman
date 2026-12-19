@@ -1,12 +1,65 @@
 <Project>
+  <ItemGroup>
+    <Reference Include="UnityEngine.ParticleSystemModule"><HintPath>$(GameManaged)/UnityEngine.ParticleSystemModule.dll</HintPath><Private>false</Private></Reference>
+    <Compile Remove="DasAssets/**/*.cs" />
+  </ItemGroup>
   <!-- Per-aircraft plugin features (r12a antagonist B1). tools/Build-NX.ps1 passes -p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER for an aircraft whose data files carry the features
        (tools/nxs/aircraft.py plugin_features); they become compile symbols here, so Plugin.cs binds the setting and applies the patches only in that aircraft's DLL.
        No NxFeatures (nx, taipan, anything without the data files) = no symbol = the DLL as it was. This file is imported after the project, so the symbols are added to the SDK's own. -->
   <PropertyGroup Condition="'$(NxFeatures)' != ''">
     <DefineConstants>$(DefineConstants);$(NxFeatures)</DefineConstants>
   </PropertyGroup>
-  <!-- POD SOUNDS (RailAudio.cs, railgun only): AudioSource / AudioClip live in UnityEngine.AudioModule, which the untracked NukeOps.NX.csproj does not list; added here, only for a DLL built with NXF_RAILGUN. -->
-  <ItemGroup Condition="$(NxFeatures.Contains('NXF_RAILGUN'))">
+  <ItemGroup Condition="$(NxFeatures.Contains('NXF_ARGUS'))">
+    <Reference Include="UnityEngine.AssetBundleModule"><HintPath>$(GameManaged)/UnityEngine.AssetBundleModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Rewired_Core"><HintPath>$(GameManaged)/Rewired_Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Assembly-CSharp-firstpass"><HintPath>$(GameManaged)/Assembly-CSharp-firstpass.dll</HintPath><Private>false</Private></Reference>
+    <EmbeddedResource Include="DasAssets/huntsmen.das" LogicalName="Huntsmen.DAS.shaders" />
+    <EmbeddedResource Include="DasAssets/NOTICE.txt" LogicalName="Huntsmen.DAS.NOTICE.txt" />
+    <Reference Include="Unity.RenderPipelines.Core.Runtime"><HintPath>$(GameManaged)/Unity.RenderPipelines.Core.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.RenderPipelines.Universal.Runtime"><HintPath>$(GameManaged)/Unity.RenderPipelines.Universal.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.InputLegacyModule"><HintPath>$(GameManaged)/UnityEngine.InputLegacyModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.JSONSerializeModule"><HintPath>$(GameManaged)/UnityEngine.JSONSerializeModule.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <ItemGroup Condition="!$(NxFeatures.Contains('NXF_ARGUS'))">
+    <Compile Remove="Argus*.cs;Talos*.cs" />
+  </ItemGroup>
+  <!-- Left out of the Huntsman DLL (director, 2026-12-15): features with nothing to act on in that airframe (tip fold never switched on, no BAYLOCK_ / LEV_AoA_ in the model).
+       HuntsmenTrimmed.cs answers the few references shared files still make to them, so no shared source changes and every other aircraft's DLL stays as it was. -->
+  <ItemGroup Condition="$(NxFeatures.Contains('NXF_HUNTSMEN_WEAPONS'))">
+    <Compile Remove="BayInterlock.cs;LevconSchedule.cs;TiperonFold.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="!$(NxFeatures.Contains('NXF_HUNTSMEN_WEAPONS'))">
+    <Compile Remove="HuntsmenTrimmed.cs" />
+  </ItemGroup>
+  <!-- M92 Kestrel pod and its 92 Dart II rounds (Kestrel/, made in Codex's test packages 0.4.101-0.4.103; director 2026-12-15: install them). Huntsman DLL only; added to the loadout at run time. -->
+  <ItemGroup Condition="$(NxFeatures.Contains('NXF_HUNTSMEN_WEAPONS'))">
+    <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(GameManaged)/UnityEngine.ImageConversionModule.dll</HintPath><Private>false</Private></Reference>
+    <EmbeddedResource Include="Kestrel/pod.bin" LogicalName="Kestrel.pod.bin" />
+    <EmbeddedResource Include="Kestrel/dart.bin" LogicalName="Kestrel.dart.bin" />
+    <EmbeddedResource Include="Kestrel/Finish.png" LogicalName="Kestrel.Finish.png" WithCulture="false" />
+  </ItemGroup>
+  <ItemGroup Condition="!$(NxFeatures.Contains('NXF_HUNTSMEN_WEAPONS'))">
+    <Compile Remove="Kestrel/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="$(NxFeatures.Contains('NXF_HUNTSMEN_WEAPONS'))">
+    <EmbeddedResource Include="Splash/*.jpg" LogicalName="Huntsmen.Splash.%(Filename).jpg" WithCulture="false" />
+  </ItemGroup>
+  <!-- The ARGUS callouts (ArgusAudio.cs): spoken on this PC by tools/argus_voice.py into the build folder and embedded; no audio file is kept in the repository. -->
+  <Target Name="NxArgusVoice" BeforeTargets="AssignTargetPaths" Condition="$(NxFeatures.Contains('NXF_ARGUS')) And '$(NxArgusVoiceShipped)' == 'true'">
+    <PropertyGroup>
+      <NxArgusVoiceDir>$(IntermediateOutputPath)argus_voice</NxArgusVoiceDir>
+    </PropertyGroup>
+    <Exec Command="python &quot;$(MSBuildThisFileDirectory)../../tools/argus_voice.py&quot; --game &quot;$(NxArgusVoiceDir)&quot;" />
+    <ItemGroup>
+      <NxArgusClip Include="$(NxArgusVoiceDir)/*.wav" />
+      <EmbeddedResource Include="%(NxArgusClip.Identity)">
+        <LogicalName>ARGUS.Voice.%(NxArgusClip.Filename).wav</LogicalName>
+        <WithCulture>false</WithCulture>
+      </EmbeddedResource>
+    </ItemGroup>
+  </Target>
+  <!-- POD SOUNDS (RailAudio.cs, railgun) and the ARGUS sounds (ArgusAudio.cs): AudioSource / AudioClip live in UnityEngine.AudioModule, which the untracked NukeOps.NX.csproj does not list; added here, only for a DLL built with NXF_RAILGUN or NXF_ARGUS. -->
+  <ItemGroup Condition="$(NxFeatures.Contains('NXF_RAILGUN')) Or $(NxFeatures.Contains('NXF_ARGUS')) Or $(NxFeatures.Contains('NXF_HADES'))">
     <Reference Include="UnityEngine.AudioModule"><HintPath>$(GameManaged)/UnityEngine.AudioModule.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
   <!-- The BepInEx plugin version is the bundle version (production Build 1: it was a fixed 1.0.0 in every release). tools/Build-NX.ps1 passes -p:NxVersion=<x.y.z> (the csproj defaults it to 0.0.0);
@@ -25,4 +78,7 @@
       <Compile Include="$(NxBuildConstsFile)" />
     </ItemGroup>
   </Target>
+  <ItemGroup><EmbeddedResource Include="Echo.bin" LogicalName="Huntsmen.Echo.Echo.bin" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="Coat.png" LogicalName="Huntsmen.Echo.Coat.png" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="Surface.png" LogicalName="Huntsmen.Echo.Surface.png" /></ItemGroup>
 </Project>

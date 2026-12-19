@@ -7,6 +7,83 @@ using UnityEngine.UI;
 
 namespace NukeOps.NX
 {
+    // Geometry in map pixels. Keep strokes the same width at every range step.
+    internal sealed class TacRadarSector : MaskableGraphic
+    {
+        internal Radar sensor;
+        internal float half;
+        Color32 ink, fill;
+        float stroke;
+        internal void LoadStyle()
+        {
+            using (var file = typeof(TacRadarSector).Assembly.GetManifestResourceStream("Huntsmen.TacSector"))
+            using (var reader = new System.IO.StreamReader(file))
+            {
+                bool side = sensor.name.StartsWith(SideRadarLink.Prefix, StringComparison.Ordinal);
+                var mainLine = reader.ReadLine();
+                var mainFill = reader.ReadLine();
+                var sideLine = reader.ReadLine();
+                var sideFill = reader.ReadLine();
+                if (!ColorUtility.TryParseHtmlString(side ? sideLine : mainLine, out var edge) ||
+                    !ColorUtility.TryParseHtmlString(side ? sideFill : mainFill, out var area))
+                    throw new FormatException("Invalid TAC sector palette");
+                ink = edge;
+                fill = area;
+                stroke = float.Parse(reader.ReadLine(), CultureInfo.InvariantCulture);
+            }
+        }
+        float radius;
+        internal void Project(float pixels, float rotation)
+        {
+            rectTransform.localRotation = Quaternion.Euler(0, 0, rotation);
+            if (radius == pixels) return;
+            radius = pixels;
+            rectTransform.sizeDelta = Vector2.one * (2 * (radius + stroke));
+            SetVerticesDirty();
+        }
+
+        protected override void OnPopulateMesh(VertexHelper mesh)
+        {
+            mesh.Clear();
+            if (radius <= 0) return;
+            void Stroke(Vector2 a, Vector2 b)
+            {
+                var n = Vector2.Perpendicular(b - a).normalized * stroke;
+                int j = mesh.currentVertCount;
+                mesh.AddVert(a + n, ink, Vector2.zero);
+                mesh.AddVert(b + n, ink, Vector2.zero);
+                mesh.AddVert(b - n, ink, Vector2.zero);
+                mesh.AddVert(a - n, ink, Vector2.zero);
+                mesh.AddTriangle(j, j+1, j+2);
+                mesh.AddTriangle(j, j+2, mesh.currentVertCount-1);
+            }
+            int count = Mathf.CeilToInt(half); // at most two degrees per segment
+            mesh.AddVert(Vector2.zero, fill, Vector2.zero);
+            var prev = Vector2.zero;
+            int last = 0;
+            for (int i = 0; i <= count; i++)
+            {
+                float angle = Mathf.Lerp(-half, half, (float)i / count) * Mathf.Deg2Rad;
+                var p = new Vector2(Mathf.Sin(angle), Mathf.Cos(angle)) * radius;
+                int j = mesh.currentVertCount;
+                mesh.AddVert(p, fill, Vector2.zero);
+                if (i > 0)
+                {
+                    mesh.AddTriangle(0, last, j);
+                    Stroke(prev, p);
+                }
+                last = j;
+                prev = p;
+            }
+            if (half < 180)
+            {
+                Stroke(Vector2.zero, prev);
+                Stroke(Vector2.zero, new Vector2(-prev.x, prev.y));
+            }
+        }
+    }
+
+
     // Main radar screen of the Huntsmen: heading-up tactical map with a radar warning overlay (director, r12a: "a proper RWR system ... overlaid over the game map,
     // the radar range should also be shown to be the max range of the hunstmen radar ... main radar contains all this information so we don't have to use the small
     // mini map ... our own looks and style but it needs to suit the vanilla game").
@@ -14,8 +91,8 @@ namespace NukeOps.NX
     // built objects (window, centre = Own, range ring radius = Ring_0), everything else from Canvas/NxHuntsmen/Params/radar_map.* (ScreenCrisp.ReadParams).
     // Game signals only (the game's own data, read, not re-derived):
     //   map picture       DynamicMap.mapImage's sprite (the level's MapSettings.MapImage); its size in metres = mapImage size / DynamicMap.mapDisplayFactor, centred on the
-    //                     world origin as the game places its icons (global position x mapDisplayFactor). Processed ONCE per level into a compact auto-levelled emerald relief
-    //                     texture with smooth world-border feathering, clipped inside the circular ScopeClip mask so dark maps lift cleanly and no map edges appear.
+    //                     world origin as the game places its icons (global position x mapDisplayFactor). Processed once per map sprite into an auto-levelled emerald
+    //                     texture with feathered borders. See HuntsmenMapDetail for the sampled relief overlay.
     //   units             DynamicMap.mapIcons (UnitMapIcon: unit, its map sprite, its tracked position as the game draws it = icon position / mapDisplayFactor; units the
     //                     player's faction knows), colour by DynamicMap.GetFactionMode; priority-layered (air over surface, hostile over friendly) with wide-zoom scaling & ground declutter
     //   range ring        a STEP of radar_map.range.steps (0 = Radar.GetRadarRange, which the builder sets from nx_stats_<aircraft>.json; without a radar the stats value written
@@ -26,10 +103,19 @@ namespace NukeOps.NX
     //   emitter position  shown where the faction's tracking database has it (FactionHQ.trackingDatabase / TrackingInfo.GetPosition), else bearing only (inside the ring)
     //   notch             beam bearings (threat bearing +-90 deg) of the highest threat: derived, no game signal; the cue (line, chevrons) and the banner flash
     //                     (radar_map.notch.flash.*: rate, faster with a missile inbound, lit share of the cycle), one clock (Time.timeSinceLevelLoad) as the threat blink
-    public sealed class HuntsmenRadarMap : MonoBehaviour
+    public sealed partial class HuntsmenRadarMap : MonoBehaviour
     {
-        internal const string Section = "Cockpit Screens", Key = "Custom radar screen (WIP)";
+        internal const string Section = "Cockpit Screens";
+#if NXF_ARGUS
+        // on by default on the Huntsman (director 2026-12-13). A new key, so an "off" saved under the old "(WIP)" key does not keep it off
+        internal const string Key = "Custom radar screen";
+        internal const string Description = "Use the Huntsman's own tactical radar map instead of the vanilla radar screen (on by default). Takes effect at once.";
+        internal const bool Default = true;
+#else
+        internal const string Key = "Custom radar screen (WIP)";
         internal const string Description = "Use the work-in-progress custom tactical radar map instead of the vanilla radar screen (off by default). Takes effect at once.";
+        internal const bool Default = false;
+#endif
         static readonly List<HuntsmenRadarMap> Active = new List<HuntsmenRadarMap>();
         internal static bool UseCustom => Plugin.CustomRadarScreen != null && Plugin.CustomRadarScreen.Value;
         internal static void OnSettingChanged()
@@ -52,6 +138,7 @@ namespace NukeOps.NX
         float notchHz;
         int notchPhase = -1;                        // -1 = not applied yet
         Transform rose, tpl;
+        Sprite airIcon, shipIcon, groundIcon, buildingIcon, cargoIcon, vehicleIcon, pilotIcon;
         Image map;
         Sprite srcMapSprite, procSprite;
         Texture2D procTex;
@@ -59,6 +146,33 @@ namespace NukeOps.NX
         float ringPx, next;
         float[] steps;                              // radar_map.range.steps in metres, 0 = the radar's own range
         int step, filterMode;
+#if NXF_ARGUS
+        PilotLayout activeLayout;
+        bool preset;
+        int savedStep;
+        internal void Layout(PilotLayout layout, bool selected)
+        {
+            activeLayout = layout;
+            if (selected != preset)
+            {
+                if (selected) savedStep = step;
+                else step = savedStep;
+                preset = selected;
+                ApplyMode();
+            }
+            if (!selected) return;
+            if (steps == null || steps.Length == 0) return;
+            // Respect the bundle's ordered zoom stops. Zero denotes the native range.
+            step = Mathf.Clamp(Mathf.RoundToInt(F("range.default_step")), 0, steps.Length - 1);
+            for (int i = 0; i < steps.Length; i++)
+            {
+                if (layout == PilotLayout.A2A && steps[i] == 0) { step = i; break; }
+                if (layout == PilotLayout.A2G || steps[i] <= 0) continue;
+                if (steps[step] <= 0 || (layout == PilotLayout.LDG ? steps[i] < steps[step] : steps[i] > steps[step])) step = i;
+            }
+            next = 0;
+        }
+#endif
         static int stepKept = -1;                   // the chosen step survives a respawn (a new component)
         KeyCode kCloser, kWider, kFilter;
         bool terrainKeysOk = true;                  // review S1: the data keys of the terrain layer (map.*) were read; false = a prefab / data from before them: the layer stays off, nothing else
@@ -85,7 +199,7 @@ namespace NukeOps.NX
         // reused per tick (0 allocations in Frame at steady state)
         readonly List<(Thr t, string st, float brg, Vector2 p, bool known)> live = new List<(Thr, string, float, Vector2, bool)>();
         readonly List<(UnitMapIcon um, Vector2 p, int prio, bool isAir, bool isShip, FactionMode mode)> unitBuf = new List<(UnitMapIcon, Vector2, int, bool, bool, FactionMode)>();
-        readonly List<(Vector2 p, FactionMode mode)> gndDrawn = new List<(Vector2, FactionMode)>();
+        readonly List<Vector2> displayPoints = new List<Vector2>();
         readonly List<Rect> placedRects = new List<Rect>();
         readonly List<Unit> dropBuf = new List<Unit>();
         readonly Dictionary<Unit, string> codeOf = new Dictionary<Unit, string>();
@@ -95,11 +209,33 @@ namespace NukeOps.NX
         readonly int[] lampOn = { -1, -1, -1, -1, -1 };
         string[] ringIds;
         int rngKey = -1, lastB1 = -1, lastB2 = -1;
+#if NXF_ARGUS
+        TalosScope talosScope;
+        SignatureMeter signatureMeter;
+
+        TalosBus ActiveTalos()
+        {
+            var bus = TalosBus.Local;
+            return bus != null && bus.Owns(ac) ? bus : null;
+        }
+        TalosBus BearingTalos() => TalosBus.PassiveFor(ac);
+#endif
         float ringRange = -1f;
         string[] lstCodeId, lstBrgId, lstStId;
         string[] lstCode; int[] lstBrg; Look[] lstLook;
 
-        sealed class Thr { public Unit u; public float seen = -1e9f, detected = -1e9f, target = -1e9f, launch = -1e9f; public Vector3 lastPos; public bool hasLastPos, lastKnown; }
+        sealed class Thr
+        {
+            public Unit u;
+            public float seen = -1e9f, detected = -1e9f, target = -1e9f, launch = -1e9f;
+#if !NXF_ARGUS
+            public Vector3 lastPos;
+            public bool hasLastPos, lastKnown;
+#else
+            public Vector3 heldPos;
+            public float heldAt = -1e9f;
+#endif
+        }
         readonly Dictionary<Unit, Thr> thr = new Dictionary<Unit, Thr>();
         readonly Dictionary<Unit, float> jam = new Dictionary<Unit, float>();
         static readonly string[] States = { "memory", "search", "track", "guide", "launch" };
@@ -124,6 +260,14 @@ namespace NukeOps.NX
                 m.mapRot = (RectTransform)(w.Find("MapRot") ?? w.Find("ScopeClip/MapRot"));
                 m.map = m.mapRot.Find("Map").GetComponent<Image>();
                 m.sym = (RectTransform)w.Find("Sym"); m.notch = (RectTransform)w.Find("Notch"); m.cue = m.notch.Find("Cue").gameObject; m.rose = w.Find("Rose"); m.tpl = w.Find("Templates");
+                // Older bundles baked dark outlines into the icon templates. Disable
+                // only the root image effects before pooling, leaving child text alone.
+                if (m.tpl != null)
+                    foreach (Transform template in m.tpl)
+                    {
+                        var edge = template.GetComponent<UnityEngine.UI.Outline>();
+                        if (edge != null && template.GetComponent<Image>() != null) edge.enabled = false;
+                    }
                 m.radarCone = w.Find("RadarCone") as RectTransform;
                 if (m.radarCone != null)
                 {
@@ -137,6 +281,14 @@ namespace NukeOps.NX
                 var own = (RectTransform)w.Find("Own");
                 m.c = new Vector2(own.anchoredPosition.x, -own.anchoredPosition.y);
                 var r0 = (RectTransform)w.Find("Ring_0");
+                m.airIcon = m.tpl?.Find("AirIcon")?.GetComponent<Image>()?.sprite;
+                m.shipIcon = m.tpl?.Find("ShipIcon")?.GetComponent<Image>()?.sprite;
+                m.groundIcon = m.tpl?.Find("GroundIcon")?.GetComponent<Image>()?.sprite;
+                m.buildingIcon = m.tpl?.Find("BuildingIcon")?.GetComponent<Image>()?.sprite;
+                m.cargoIcon = m.tpl?.Find("CargoIcon")?.GetComponent<Image>()?.sprite;
+                m.vehicleIcon = m.tpl?.Find("VehicleIcon")?.GetComponent<Image>()?.sprite;
+                m.pilotIcon = m.tpl?.Find("PilotIcon")?.GetComponent<Image>()?.sprite;
+                m.BindSectors(own, r0);
                 m.ringPx = r0.sizeDelta.x / 2f;
                 for (int i = 0; w.Find("Ring_" + i) is RectTransform ri; i++) m.rings.Add((ri, ri.sizeDelta.x / 2f / m.ringPx));
                 m.ringIds = new string[m.rings.Count]; for (int i = 0; i < m.ringIds.Length; i++) m.ringIds[i] = "rmap.ring." + i;
@@ -196,7 +348,7 @@ namespace NukeOps.NX
         }
 
         // a text field (the game's chat, a menu field: TextMeshPro or legacy) has the keyboard focus. Only called on the frame a range key went down, so it costs nothing otherwise.
-        static bool TypingInField()
+        internal static bool TypingInField()
         {
             var es = UnityEngine.EventSystems.EventSystem.current;
             var go = es != null ? es.currentSelectedGameObject : null;
@@ -215,13 +367,19 @@ namespace NukeOps.NX
 
         void FreeProcTerrain()
         {
+            ClearDetail();
             if (procSprite != null) { Destroy(procSprite); procSprite = null; }
             if (procTex != null) { Destroy(procTex); procTex = null; }
         }
 
+#if NXF_ARGUS
+        bool CustomVisible => UseCustom || preset;
+#else
+        bool CustomVisible => UseCustom;
+#endif
         void ApplyMode()
         {
-            bool custom = UseCustom;
+            bool custom = CustomVisible;
             bool camUp = (tcam != null && tcam.gameObject.activeInHierarchy) || (lcam != null && lcam.gameObject.activeInHierarchy);
             if (custom)
             {
@@ -261,7 +419,36 @@ namespace NukeOps.NX
         {
             if (!pools.TryGetValue(kind, out var list)) pools[kind] = list = new List<GameObject>();
             used.TryGetValue(kind, out int n);
-            if (n >= list.Count) { var g = Instantiate(tpl.Find(kind).gameObject, sym, false); g.name = kind + "_" + list.Count; list.Add(g); }
+            if (n >= list.Count)
+            {
+                bool airport = kind == "Airport" || kind == "AirportStrip";
+                if (kind == "FieldFill" || kind == "FieldName")
+                {
+                    var obj = kind == "FieldFill"
+                        ? new GameObject(kind, typeof(RectTransform), typeof(CanvasRenderer), typeof(FieldFootprint))
+                        : Instantiate(tpl.Find("T_tgt/lab").gameObject);
+                    var rt = (RectTransform)obj.transform;
+                    rt.SetParent(sym, false);
+                    obj.layer = sym.gameObject.layer;
+                    rt.anchorMin = rt.anchorMax = new Vector2(0, 1);
+                    rt.pivot = Vector2.one * .5f;
+                    rt.localScale = Vector3.one;
+                    rt.SetAsFirstSibling();
+                    obj.GetComponent<Graphic>().raycastTarget = false;
+                    list.Add(obj);
+                }
+                else
+                {
+                    var g = Instantiate(tpl.Find(airport ? "T_line" : kind).gameObject, sym, false);
+                    if (airport)
+                    {
+                        g.transform.SetAsFirstSibling();
+                        ((RectTransform)g.transform).sizeDelta = new Vector2(1, kind == "AirportStrip" ? 2f : 1f);
+                    }
+                    g.name = kind + "_" + list.Count;
+                    list.Add(g);
+                }
+            }
             var go = list[n]; used[kind] = n + 1;
             if (!go.activeSelf) go.SetActive(true);
             return go;
@@ -379,9 +566,72 @@ namespace NukeOps.NX
             return true;
         }
 
+        readonly List<TacRadarSector> sectors = new List<TacRadarSector>();
+
+        void BindSectors(RectTransform own, RectTransform ring)
+        {
+            var field = typeof(Radar).GetField("radarCone", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            if (field == null) return;
+            var main = SideRadarLink.MainOf(ac);
+            foreach (var radar in ac.GetComponentsInChildren<Radar>(true))
+            {
+                if (radar != main && !radar.name.StartsWith(SideRadarLink.Prefix, StringComparison.Ordinal)) continue;
+                var go = new GameObject("TAC " + radar.name, typeof(RectTransform), typeof(TacRadarSector));
+                go.layer = win.gameObject.layer;
+                go.SetActive(false);
+                var sector = go.GetComponent<TacRadarSector>();
+                sector.raycastTarget = false;
+                sector.sensor = radar;
+                sector.LoadStyle();
+                float angle = (float)field.GetValue(radar);
+                sector.half = angle > 0 ? Mathf.Min(180, angle) : 180;
+                var rt = sector.rectTransform;
+                rt.SetParent(win, false);
+                rt.anchorMin = own.anchorMin;
+                rt.anchorMax = own.anchorMax;
+                rt.anchoredPosition = own.anchoredPosition;
+                rt.SetSiblingIndex(ring.GetSiblingIndex());
+                sectors.Add(sector);
+            }
+            if (radarCone != null) radarCone.gameObject.SetActive(false);
+        }
+
+        // After SideRadarLink.Update, independent of the slower terrain/contact refresh.
+        void LateUpdate()
+        {
+            if (ac == null || win == null || !CustomVisible || !win.gameObject.activeInHierarchy) return;
+            bool on = mpp > 0 && ac.radar != null && ac.radar.activated && ac.radar.IsOperational() && ac.radar.isActiveAndEnabled;
+            foreach (var sector in sectors)
+            {
+                var r = sector.sensor;
+                var scan = on && r != null && r.isActiveAndEnabled && r.activated && r.IsOperational() ? r.GetScanPoint() : null;
+                float radius = scan != null ? r.GetRadarRange() / mpp : 0;
+                if (sector.gameObject.activeSelf != (radius > 0)) sector.gameObject.SetActive(radius > 0);
+                if (radius > 0) sector.Project(radius, hdg - Heading(scan));
+            }
+        }
+
+
+        // Both keyboard and flight menu use the same range limits and clutter modes.
+        internal void AdjustMap(int delta)
+        {
+            if (delta == 0)
+            {
+                filterMode = F("threats.filter_search_on_lock") != 0f ? (filterMode >= 2 ? 0 : filterMode + 1) : (filterMode == 0 ? 1 : 0);
+            }
+            else
+            {
+                int n = Mathf.Clamp(step + delta, 0, steps.Length - 1);
+                if (n == step) return;
+                step = stepKept = n;
+                logDirty = true;
+            }
+            next = 0f;
+        }
+
         void Update()
         {
-            if (ac == null || win == null || steps == null || !UseCustom) return;
+            if (ac == null || win == null || steps == null || !CustomVisible) return;
             // one continuous display (DEC-0401): the radar field is wider than a camera window, so the map is hidden while one is open (no cut labels beside it);
             // threat memory and the rest of this Update keep running
             bool camUp = (tcam != null && tcam.gameObject.activeInHierarchy) || (lcam != null && lcam.gameObject.activeInHierarchy);
@@ -397,17 +647,13 @@ namespace NukeOps.NX
                     {
                         int d = keyDown(kWider) ? 1 : keyDown(kCloser) ? -1 : 0;
                         if (d != 0 && TypingInField()) d = 0;                              // review S2: [ and ] typed in the chat or a menu field are not range keys
-                        int n = Mathf.Clamp(step + d, 0, steps.Length - 1);
-                        if (d != 0 && n != step) { step = stepKept = n; logDirty = true; next = 0f; }
+                        if (d != 0) AdjustMap(d);
                     }
-                    if (kFilter != KeyCode.None && keyDown(kFilter) && !TypingInField())
-                    {
-                        filterMode = F("threats.filter_search_on_lock") != 0f ? (filterMode >= 2 ? 0 : filterMode + 1) : (filterMode == 0 ? 1 : 0);
-                        next = 0f;
-                    }
+                    if (kFilter != KeyCode.None && keyDown(kFilter) && !TypingInField()) AdjustMap(0);
                 }
                 catch (Exception e) { keyDown = null; Plugin.Log.LogWarning("Huntsmen radar map: range keys off (" + e.Message + ")"); }
             }
+            if (!camUp) PumpDetail();
             if (Time.unscaledTime < next) return;
             try
             {
@@ -439,6 +685,7 @@ namespace NukeOps.NX
                 var mr = (RectTransform)map.transform;
                 if (srcMapSprite != src.sprite) { srcMapSprite = src.sprite; TerrainLook(src.sprite); }
                 var spanM = dm.mapImage.GetComponent<RectTransform>().sizeDelta / dm.mapDisplayFactor;
+                if (spanM.x > 0 && spanM.y > 0) DetailRange(spanM, range);
                 mr.sizeDelta = spanM / mpp;                                   // one quad: the picture is not redrawn, only moved at update_s and turned every frame
                 mr.anchoredPosition = new Vector2(-g0.x / mpp, -g0.z / mpp);
                 map.enabled = true;
@@ -446,12 +693,14 @@ namespace NukeOps.NX
             else
             {
                 map.enabled = false;
+                if (slopes != null) slopes.enabled = false;
+                if (contours != null) contours.enabled = false;
                 string why = !terrainKeysOk ? "terrain look keys missing from the prefab's data" : dm == null ? "no DynamicMap" : dm.mapImage == null ? "DynamicMap.mapImage is null" : src == null ? "mapImage has no Image" : dm.mapDisplayFactor <= 0f ? "mapDisplayFactor not set" : "the Image has no sprite";
                 if ((object)lastWhy != (object)why) { lastWhy = why; terrain = "not found: " + why; logDirty = true; }       // the reasons are literals: a reference compare, no string built per tick (review N6)
             }
             float inset = F("rose.cardinal_inset_px");
             for (int i = 0; i < CardIds.Length; i++) if (tx.TryGetValue(CardIds[i], out var ct)) Put((RectTransform)ct.transform, OnBearing(i * 90f, ringPx - inset));
-            if (radarCone != null)
+            if (sectors.Count == 0 && radarCone != null)
             {
                 bool radarOn = ac.radar != null && ac.radar.activated;
                 if (radarCone.gameObject.activeSelf != radarOn) radarCone.gameObject.SetActive(radarOn);
@@ -484,6 +733,7 @@ namespace NukeOps.NX
                 zoomT = Mathf.Clamp01((range - zRef) / Mathf.Max(1f, zMax - zRef));
             }
             placedRects.Clear();
+            airportExclusions.Clear();
             Units(dm, zoomT);
             var wm = ac.weaponManager;
             var wst = wm != null ? wm.currentWeaponStation : null;
@@ -502,6 +752,8 @@ namespace NukeOps.NX
                     PlaceLabel(tr, lab, tp, F("threats.label_w"), F("threats.label_h"), F("threats.label_dx"), F("threats.label_dy"), F("threats.label_pad_px"), true);
             }
             Threats(now, zoomT);
+            placedRects.AddRange(airportExclusions);
+            DrawAirports(dm, range);
             EndFrame();
             if (logDirty)
             {
@@ -548,42 +800,21 @@ namespace NukeOps.NX
                     float gamma = F("map.lift_gamma");
                     float fade = F("map.edge_fade_frac");
                     Color seaCol = Col("map.sea_colour"), landCol = Col("map.land_colour");
-                    int tSz = Mathf.RoundToInt(F("map.tex_px"));
+                    int tSz = TerrainResolution(sp.texture, Mathf.RoundToInt(F("map.tex_px")));
                     var prt = RenderTexture.GetTemporary(tSz, tSz, 0, RenderTextureFormat.ARGB32);
                     try
                     {
                         Graphics.Blit(sp.texture, prt);
                         RenderTexture.active = prt;
-                        procTex = new Texture2D(tSz, tSz, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
-                        procTex.ReadPixels(new Rect(0, 0, tSz, tSz), 0, 0);
+                        procTex = new Texture2D(tSz, tSz, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+                        procTex.ReadPixels(new Rect(0, 0, tSz, tSz), 0, 0, false);
                         RenderTexture.active = prev;
                     }
                     finally { RenderTexture.active = prev; RenderTexture.ReleaseTemporary(prt); }
-                    var px32 = procTex.GetPixels32();
-                    float invN = 1f / tSz;
-                    for (int y = 0; y < tSz; y++)
-                    {
-                        float v = (y + 0.5f) * invN;
-                        float ev = Mathf.Min(v, 1f - v);
-                        int row = y * tSz;
-                        for (int x = 0; x < tSz; x++)
-                        {
-                            float u = (x + 0.5f) * invN;
-                            float edge = Mathf.Min(Mathf.Min(u, 1f - u), ev);
-                            Color sc = px32[row + x];
-                            float lv = sc.grayscale * sc.a;
-                            float t = Mathf.Pow(Mathf.Clamp01((lv - pLow) / span), gamma);
-                            Color oc = Color.Lerp(seaCol, landCol, t);
-                            oc.a = fade > 0f ? Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(edge / fade)) : 1f;
-                            px32[row + x] = oc;
-                        }
-                    }
-                    procTex.SetPixels32(px32);
-                    procTex.Apply(false, true);
-                    procSprite = Sprite.Create(procTex, new Rect(0, 0, tSz, tSz), new Vector2(0.5f, 0.5f));
-                    map.sprite = procSprite;
-                    map.color = new Color(1f, 1f, 1f, F("map.alpha"));
-                    terrain = $"found: sprite '{sp.name}' {sp.texture.width}x{sp.texture.height}, mean {lum:0.00} (pLow {pLow:0.00}..pHigh {pHigh:0.00}) -> processed {tSz}px, edgeFade {fade:0.00}";
+                    QueueTint(procTex.GetPixels32(), tSz, seaCol, landCol, pLow, span, gamma, fade);
+                    map.sprite = sp;
+                    map.color = Col("map.tint");
+                    terrain = $"found: sprite '{sp.name}' {sp.texture.width}x{sp.texture.height}, mean {lum:0.00} (pLow {pLow:0.00}..pHigh {pHigh:0.00}) -> queued {tSz}px, edgeFade {fade:0.00}";
                 }
                 else
                 {
@@ -600,6 +831,154 @@ namespace NukeOps.NX
             lastWhy = null; logDirty = true;
         }
 
+        // Approximate footprint of paved surfaces, in field-relative metres.
+        // Keeping the anchor live also handles floating-origin shifts.
+        sealed class AirportPlan
+        {
+            internal Transform anchor;
+            internal Airbase source;
+            internal readonly List<(Vector2 a, Vector2 b)> strips = new List<(Vector2, Vector2)>();
+            internal readonly List<Vector2> hull = new List<Vector2>();
+            internal float radius;
+
+            void Append(Vector2 p, int start)
+            {
+                while (hull.Count >= start + 2)
+                {
+                    var a = hull[hull.Count - 2];
+                    var b = hull[hull.Count - 1] - a;
+                    var d = p - a;
+                    if (b.x * d.y > b.y * d.x) break;
+                    hull.RemoveAt(hull.Count - 1);
+                }
+                hull.Add(p);
+            }
+
+            internal AirportPlan(Airbase field)
+            {
+                source = field;
+                anchor = field.center != null ? field.center : field.transform;
+                var origin = anchor.position;
+                Vector2 Flat(Vector3 p) => new Vector2(p.x - origin.x, p.z - origin.z);
+                var pts = new List<Vector2>();
+                foreach (var strip in field.runways)
+                {
+                    if (strip == null || strip.Start == null || strip.End == null) continue;
+                    var a = Flat(strip.Start.position);
+                    var b = Flat(strip.End.position);
+                    if ((a - b).sqrMagnitude < 1f) continue;
+                    strips.Add((a, b));
+                    var side = Vector2.Perpendicular((b - a).normalized) * (strip.GetWidth() * 0.5f);
+                    pts.Add(a - side); pts.Add(a + side); pts.Add(b - side); pts.Add(b + side);
+                }
+                if (strips.Count == 0) return;
+                var network = field.GetTaxiNetwork();
+                if (network?.roads != null)
+                    foreach (var road in network.roads)
+                        if (road?.points != null)
+                            foreach (var point in road.points) pts.Add(Flat(point.ToLocalPosition()));
+                foreach (var p in pts) radius = Mathf.Max(radius, p.magnitude);
+                pts.Sort((a,b) => a.x == b.x ? a.y.CompareTo(b.y) : a.x.CompareTo(b.x));
+                foreach (var p in pts) Append(p, 0);
+                int split = hull.Count - 1;
+                for (int i = pts.Count - 2; i >= 0; i--) Append(pts[i], split);
+                hull.RemoveAt(hull.Count - 1);
+            }
+        }
+
+        readonly List<AirportPlan> airports = new List<AirportPlan>();
+        readonly List<Rect> airportExclusions = new List<Rect>();
+        DynamicMap airportMap;
+
+        void DrawAirports(DynamicMap dm, float range)
+        {
+            if (dm == null) return;
+            if (airportMap != dm)
+            {
+                airportMap = dm;
+                airports.Clear();
+                foreach (var field in UnityEngine.Object.FindObjectsByType<Airbase>(FindObjectsSortMode.None))
+                {
+                    if (field.AttachedAirbase || field.runways == null) continue;
+                    try { airports.Add(new AirportPlan(field)); }
+                    catch (Exception ex) { Plugin.Log.LogWarning($"Skipping airport outline {field.name}: {ex.Message}"); }
+                }
+            }
+            float size = F("units.px");
+            placedRects.Add(new Rect(c - Vector2.one * size, Vector2.one * (2 * size)));
+            foreach (var plan in airports)
+            {
+                if (plan.anchor == null || plan.strips.Count == 0) continue;
+                var offset = plan.anchor.position - ac.transform.position;
+                var origin = g0 + offset;
+                var p = ToWin(origin);
+                float radius = plan.radius / mpp;
+                if (p.x < -radius || p.y < -radius || p.x > win.sizeDelta.x + radius || p.y > win.sizeDelta.y + radius) continue;
+                Vector2 Project(Vector2 point) => ToWin(origin + new Vector3(point.x, 0f, point.y));
+                if (!plan.source) continue;
+                var hq = plan.source.CurrentHQ;
+                var mode = hq ? DynamicMap.GetFactionMode(hq) : default;
+                var ink = Col(!hq ? "units.neutral" : mode == FactionMode.Friendly ? "units.friendly" :
+                              mode == FactionMode.Enemy ? "units.hostile" : "units.neutral");
+                ink = Color.Lerp(ink, Color.white, .22f);
+                if (radius * 2 > size && plan.hull.Count > 2)
+                {
+                    var fill = Take("FieldFill").GetComponent<FieldFootprint>();
+                    fill.Draw(plan.hull, p, hdg, mpp, ink, radius);
+                    var edge = ink;
+                    edge.a = .83f;
+                    var prev = Project(plan.hull[plan.hull.Count - 1]);
+                    foreach (var corner in plan.hull)
+                    {
+                        var next = Project(corner);
+                        if ((next - prev).sqrMagnitude < .25f) continue;
+                        Line("Airport", prev, next, edge);
+                        prev = next;
+                    }
+                    foreach (var strip in plan.strips)
+                        Line("AirportStrip", Project(strip.a), Project(strip.b), Color.Lerp(ink, Color.white, .62f));
+                }
+                else
+                {
+                    // Open diamond with a runway bar, distinct from a moving unit.
+                    var x = Vector2.right * size * .49f;
+                    var y = Vector2.up * size * .49f;
+                    Line("Airport", p-x, p-y, ink); Line("Airport", p-y, p+x, ink);
+                    Line("Airport", p+x, p+y, ink); Line("Airport", p+y, p-x, ink);
+                    Line("Airport", p-y*.53f, p+y*.53f, ink);
+                }
+                var name = plan.source.SavedAirbase?.DisplayName;
+                if (wideZoomKeysOk && range <= F("units.zoom_ref_m") && !string.IsNullOrWhiteSpace(name) && tpl.Find("T_tgt/lab") != null)
+                {
+                    var label = Take("FieldName").GetComponent<Text>();
+                    label.text = name;
+                    label.color = ink;
+                    label.supportRichText = false;
+                    float height = F("threats.label_h");
+                    float pad = F("threats.label_pad_px");
+                    label.fontSize = Mathf.Max(1, Mathf.RoundToInt(height - pad));
+                    label.resizeTextForBestFit = false;
+                    label.horizontalOverflow = HorizontalWrapMode.Overflow;
+                    label.verticalOverflow = VerticalWrapMode.Overflow;
+                    float width = Mathf.Ceil(label.preferredWidth) + 2;
+                    float dy = Mathf.Max(height / 2, radius + pad);
+                    var box = new Rect(p.x-width/2, p.y+dy, width, height);
+                    if (OverlapsPlaced(box, pad) || box.yMax > win.sizeDelta.y)
+                        box.y = p.y-dy-box.height;
+                    if (box.xMin < 0 || box.xMax > win.sizeDelta.x || box.yMin < 0 ||
+                        box.yMax > win.sizeDelta.y || OverlapsPlaced(box, pad))
+                        label.gameObject.SetActive(false);
+                    else
+                    {
+                        placedRects.Add(box);
+                        label.alignment = TextAnchor.MiddleCenter;
+                        label.rectTransform.sizeDelta = box.size;
+                        Put(label.rectTransform, box.center);
+                    }
+                }
+            }
+        }
+
         void Units(DynamicMap dm, float zoomT)
         {
             if (dm == null || dm.mapIcons == null || dm.mapDisplayFactor <= 0f) return;
@@ -608,8 +987,8 @@ namespace NukeOps.NX
             float airScale = wideZoomKeysOk ? Mathf.Lerp(1f, F("units.zoom_air_scale_min"), zoomT) : 1f;
             float gndScale = wideZoomKeysOk ? Mathf.Lerp(1f, F("units.zoom_gnd_scale_min"), zoomT) : 1f;
             float gndAlpha = wideZoomKeysOk ? Mathf.Lerp(alpha, F("units.gnd_alpha_wide"), zoomT) : alpha;
-            float clusterPx = wideZoomKeysOk ? F("units.cluster_gnd_px") * zoomT : 0f;
-            float clusterSq = clusterPx * clusterPx;
+            // Keep the prefab spacing parameter, but never collapse neighbours into one symbol.
+            float spacing = wideZoomKeysOk ? Mathf.Min(px * gndScale, F("units.cluster_gnd_px")) : 0f;
             Color fr = Col("units.friendly"), ho = Col("units.hostile"), ne = Col("units.neutral");
 
             unitBuf.Clear();
@@ -623,6 +1002,10 @@ namespace NukeOps.NX
                 if (p.x < 0f || p.y < 0f || p.x > win.sizeDelta.x || p.y > win.sizeDelta.y) continue;
                 var mode = DynamicMap.GetFactionMode(um.unit.NetworkHQ);
                 bool isAir = um.unit is Aircraft;
+#if NXF_ARGUS
+                if (preset &&
+                    ((activeLayout == PilotLayout.A2A && !isAir) || (activeLayout == PilotLayout.A2G && isAir))) continue;
+#endif
                 bool isShip = um.unit is Ship;
                 int prio = isAir ? (mode == FactionMode.Enemy ? 2 + 2 : (mode == FactionMode.Friendly ? 2 + 1 : 2))
                                  : (mode == FactionMode.Enemy ? 2 : (mode == FactionMode.Friendly ? 1 : 0));
@@ -635,38 +1018,139 @@ namespace NukeOps.NX
                 while (j >= 0 && it.prio < unitBuf[j].prio) { unitBuf[j + 1] = unitBuf[j]; j--; }
                 unitBuf[j + 1] = it;
             }
-            gndDrawn.Clear();
-            int n = 0;
-            for (int i = 0; i < unitBuf.Count && n < max; i++)
+            // Reserve space for aircraft and ships before filling the pool with ground icons.
+            int remaining = max;
+            for (int i = 0; i < unitBuf.Count; i++)
+                if (unitBuf[i].isAir || unitBuf[i].isShip) remaining--;
+            int count = 0;
+            for (int i = 0; i < unitBuf.Count && count < max; i++)
+            {
+                var item = unitBuf[i];
+                if (!item.isAir && !item.isShip)
+                {
+                    if (remaining <= 0) continue;
+                    remaining--;
+                }
+                unitBuf[count++] = item;
+            }
+            SpaceGroundIcons(count, spacing, win.sizeDelta);
+#if NXF_ARGUS
+            var talosBus = ActiveTalos();
+#endif
+            for (int i = 0; i < count; i++)
             {
                 var it = unitBuf[i];
-                if (!it.isAir && !it.isShip && clusterSq > 0f)
-                {
-                    bool crowded = false;
-                    for (int g = 0; g < gndDrawn.Count; g++)
-                    {
-                        if (gndDrawn[g].mode == it.mode && (gndDrawn[g].p - it.p).sqrMagnitude < clusterSq) { crowded = true; break; }
-                    }
-                    if (crowded) continue;
-                    gndDrawn.Add((it.p, it.mode));
-                }
                 var r = (RectTransform)Take("T_unit").transform;
                 var im = r.GetComponent<Image>();
-                im.sprite = it.um.iconImage.sprite;
+                // Unity's overrideSprite getter returns the active artwork, including runtime overrides.
+                var native = it.um.iconImage.overrideSprite;
+                if (native == null) native = it.um.iconImage.sprite;
+                im.sprite = native != null ? native : FallbackIcon(it.um.unit);
+                im.preserveAspect = true;
                 var col = it.mode == FactionMode.Friendly ? fr : it.mode == FactionMode.Enemy ? ho : ne;
                 col.a *= it.isAir ? alpha : gndAlpha;
+#if NXF_ARGUS
+                if (!it.isAir && talosBus != null)
+                {
+                    var local = it.um.iconImage.transform.localPosition;
+                    var known = new Vector3(local.x / dm.mapDisplayFactor, talosBus.Talos.Isolated.Position.y,
+                        local.y / dm.mapDisplayFactor);
+                    if (talosBus.DimOnMap(it.um.unit, known)) col.a *= TalosBus.MapDimAlpha;
+                }
+#endif
                 im.color = col;
-                float s = px * (it.um.unit.definition != null ? it.um.unit.definition.mapIconSize : 1f) * (it.isAir ? airScale : gndScale);
-                r.sizeDelta = new Vector2(s, s);
-                Put(r, it.p);
-                r.localRotation = it.um.unit.definition != null && it.um.unit.definition.mapOrient ? Quaternion.Euler(0f, 0f, hdg - HuntsmenContacts.Heading(it.um.unit, HuntsmenContacts.Current(ac, it.um.unit, out _), Heading(it.um.unit.transform), hdg)) : Quaternion.identity;
-                n++;
+                float size = px * (it.isAir ? airScale : gndScale);
+                // Only compress symbols still touching after layout. Keep the
+                // normal wide-range artwork size as a legibility floor.
+                if (!it.isAir && !it.isShip && spacing > 0f)
+                {
+                    float gap = spacing;
+                    for (int j = 0; j < count; j++)
+                        if (i != j && !unitBuf[j].isAir && !unitBuf[j].isShip)
+                            gap = Mathf.Min(gap, Vector2.Distance(displayPoints[i], displayPoints[j]));
+                    size = Mathf.Lerp(px * F("units.zoom_gnd_scale_min"), size, gap / spacing);
+                }
+                r.sizeDelta = new Vector2(size, size);
+                Put(r, displayPoints[i]);
+                airportExclusions.Add(new Rect(displayPoints[i] - Vector2.one * (size / 2), Vector2.one * size));
+                bool rotate = (native != null || it.isAir) && it.um.unit.definition != null && it.um.unit.definition.mapOrient;
+                r.localRotation = rotate ? Quaternion.Euler(0f, 0f, hdg - HuntsmenContacts.Heading(it.um.unit, HuntsmenContacts.Current(ac, it.um.unit, out _), Heading(it.um.unit.transform), hdg)) : Quaternion.identity;
+            }
+        }
+
+        Sprite FallbackIcon(Unit unit)
+        {
+            if (unit is Aircraft && airIcon != null) return airIcon;
+            if (unit is Ship && shipIcon != null) return shipIcon;
+            if (unit is PilotDismounted && pilotIcon != null) return pilotIcon;
+            if (unit is Container && cargoIcon != null) return cargoIcon;
+            if (unit is GroundVehicle && vehicleIcon != null) return vehicleIcon;
+            if (unit is Building && buildingIcon != null) return buildingIcon;
+            return groundIcon;
+        }
+
+        // Expand each connected set about its original centre. A single scale keeps
+        // bearings and gap ratios intact, even at an edge. Reuse scratch space.
+        readonly List<int> formation = new List<int>();
+        bool[] visited = Array.Empty<bool>();
+
+        void SpaceGroundIcons(int count, float spacing, Vector2 bounds)
+        {
+            displayPoints.Clear();
+            for (int i = 0; i < count; i++) displayPoints.Add(unitBuf[i].p);
+            if (spacing <= 0f) return;
+            if (visited.Length < count) visited = new bool[count];
+            for (int i = 0; i < count; i++) visited[i] = unitBuf[i].isAir || unitBuf[i].isShip;
+            for (int seed = 0; seed < count; seed++)
+            {
+                if (visited[seed]) continue;
+                formation.Clear();
+                formation.Add(seed);
+                visited[seed] = true;
+                Vector2 centre = Vector2.zero;
+                float target = spacing + 2f; // clearance on both sides
+                float nearest = target;
+                for (int k = 0; k < formation.Count; k++)
+                {
+                    int i = formation[k];
+                    var p = unitBuf[i].p;
+                    centre += p;
+                    for (int j = 0; j < count; j++)
+                    {
+                        if (i == j || unitBuf[j].isAir || unitBuf[j].isShip || unitBuf[j].mode != unitBuf[i].mode) continue;
+                        float d2 = (p - unitBuf[j].p).sqrMagnitude;
+                        if (d2 >= target * target) continue;
+                        if (d2 > 0f) nearest = Mathf.Min(nearest, Mathf.Sqrt(d2));
+                        if (visited[j]) continue;
+                        visited[j] = true;
+                        formation.Add(j);
+                    }
+                }
+                if (formation.Count == 1) continue;
+                centre /= formation.Count;
+                // Magnify compact groups around their own centre. Cap displacement
+                // in pixels, so even a tight formation can open up at wide ranges.
+                // Limit amplification of subpixel motion as tracks converge.
+                float extra = target / Mathf.Max(0.5f, nearest) - 1f;
+                foreach (int i in formation)
+                {
+                    var p = unitBuf[i].p;
+                    var v = p - centre;
+                    if (v.sqrMagnitude > 0f) extra = Mathf.Min(extra, 2f * spacing / v.magnitude);
+                    if (v.x != 0f) extra = Mathf.Min(extra, (v.x > 0f ? bounds.x - p.x : -p.x) / v.x);
+                    if (v.y != 0f) extra = Mathf.Min(extra, (v.y > 0f ? bounds.y - p.y : -p.y) / v.y);
+                }
+                foreach (int i in formation)
+                    displayPoints[i] += (unitBuf[i].p - centre) * extra;
             }
         }
 
         void Threats(float now, float zoomT)
         {
             var hq = ac.NetworkHQ;
+#if NXF_ARGUS
+            var talosBus = ActiveTalos();
+#endif
             // launches: inbound missiles actively homing on THIS aircraft and closing
             var mw = ac.GetMissileWarningSystem();
             int msl = 0;
@@ -720,6 +1204,14 @@ namespace NukeOps.NX
                 if (st == null) { dropBuf.Add(kv.Key); continue; }
                 bool known = hq != null && hq.trackingDatabase.TryGetValue(t.u.persistentID, out var ti) && ti != null;
                 Vector3 pos3;
+#if NXF_ARGUS
+                float reportedBearing = 0;
+                TalosBus.TryTrack(ac, t.u, out pos3, out _);
+                if (known) { t.heldPos = pos3; t.heldAt = now; }
+                else if (now - t.heldAt < F("threats.memory.hold_s")) { pos3 = t.heldPos; known = true; }   // stays put, no jump to the ring
+                var bearingBus = talosBus ?? BearingTalos();
+                if (!known && (bearingBus == null || !bearingBus.TryBearing(t.u, out reportedBearing))) continue;
+#else
                 if (st != "memory" || !t.hasLastPos)
                 {
                     pos3 = known ? hq.trackingDatabase[t.u.persistentID].GetPosition().AsVector3() : t.u.GlobalPosition().AsVector3();
@@ -730,7 +1222,12 @@ namespace NukeOps.NX
                     pos3 = known ? hq.trackingDatabase[t.u.persistentID].GetPosition().AsVector3() : t.lastPos;
                     known = known || t.lastKnown;
                 }
+#endif
+#if NXF_ARGUS
+                float brg = known ? Bearing(pos3) : reportedBearing;
+#else
                 float brg = Bearing(pos3);
+#endif
                 Vector2 p;
                 if (known)
                 {
@@ -763,7 +1260,8 @@ namespace NukeOps.NX
             if ((object)lastListTitle != (object)listTitle) { lastListTitle = listTitle; Set("rmap.lst.title", listTitle); }
             int cap = Mathf.RoundToInt(F("threats.max"));
             if (live.Count > cap) live.RemoveRange(cap, live.Count - cap);
-            bool blinkOn = Mathf.Repeat(now * F("threats.blink_hz"), 1f) < 0.5f;
+            const float pulseFloor = 0.55f;                                   // a launch breathes; it never vanishes
+            float pulse = Mathf.Lerp(pulseFloor, 1f, 0.5f + 0.5f * Mathf.Cos(now * F("threats.blink_hz") * Mathf.PI));
             float la = F("threats.line_alpha");
             float thrSz = wideZoomKeysOk ? F("threats.px") * Mathf.Lerp(1f, F("threats.zoom_scale_min"), zoomT) : 0f;
             for (int k = 0; k < live.Count; k++)
@@ -774,8 +1272,9 @@ namespace NukeOps.NX
                 var r = (RectTransform)Take(lk.thrKind).transform;
                 if (thrSz > 0f) r.sizeDelta = new Vector2(thrSz, thrSz);
                 Put(r, x.p);
-                bool vis = !lk.blink || blinkOn;
-                r.GetComponent<Image>().enabled = vis;
+                var img = r.GetComponent<Image>();
+                img.enabled = true;
+                var ic = img.color; ic.a = lk.col.a * (lk.blink ? pulse : 1f); img.color = ic;
                 var lab = r.Find("lab").GetComponent<Text>();
                 HuntsmenTextFit.Apply(lab, "rmap.thr.lab", Code(x.t.u));
                 if (wideZoomKeysOk)
@@ -790,7 +1289,15 @@ namespace NukeOps.NX
             foreach (var kv in jam)
             {
                 if (kv.Key == null || now - kv.Value > jh) { dropBuf.Add(kv.Key); continue; }
+#if NXF_ARGUS
+                float jamBearing;
+                var jamBus = talosBus ?? BearingTalos();
+                if (TalosBus.TryTrack(ac, kv.Key, out var jamPosition, out _)) jamBearing = Bearing(jamPosition);
+                else if (jamBus == null || !jamBus.TryBearing(kv.Key, out jamBearing)) continue;
+                var end = OnBearing(jamBearing, ringPx);
+#else
                 var end = OnBearing(Bearing(kv.Key.GlobalPosition().AsVector3()), ringPx);
+#endif
                 var jr = Take("T_jam");
                 var r = (RectTransform)jr.transform; var d = end - c;
                 Put(r, c); r.sizeDelta = new Vector2(d.magnitude, r.sizeDelta.y);
@@ -803,6 +1310,10 @@ namespace NukeOps.NX
             var topRadar = default((Thr t, string st, float brg, Vector2 p, bool known));
             if (sr >= 0) for (int i = 0; i < live.Count; i++) if (Rank(live[i].st) >= sr && (live[i].st != "launch" || now - live[i].t.target < guideHold || hasSarh)) { topRadar = live[i]; break; }
             bool radarNotch = F("notch.on") != 0f && (hasPitbull || hasGuide || hasSarh || topRadar.t != null);
+#if NXF_ARGUS
+            var shared = talosBus != null ? talosBus.Talos : default;
+            if (talosBus != null) radarNotch = F("notch.on") != 0f && shared.Notch;
+#endif
             bool irBanner = F("notch.on") != 0f && !radarNotch && hasIr;
             bool showNotch = radarNotch || irBanner;
             notchShow = showNotch;
@@ -814,7 +1325,12 @@ namespace NukeOps.NX
             if (nbox.activeSelf != showNotch) nbox.SetActive(showNotch);
             if (radarNotch)
             {
+#if NXF_ARGUS
+                float nBrg = talosBus != null ? TalosRules.Heading(shared.NotchLeft + 90f) :
+                    hasPitbull ? pitbullBrg : topRadar.t != null ? topRadar.brg : hasGuide ? guideBrg : sarhBrg;
+#else
                 float nBrg = hasPitbull ? pitbullBrg : (topRadar.t != null ? topRadar.brg : (hasGuide ? guideBrg : (sarhOwner != null && !sarhOwner.disabled ? Bearing(sarhOwner.GlobalPosition().AsVector3()) : sarhBrg)));
+#endif
                 notch.localRotation = Quaternion.Euler(0f, 0f, -(nBrg - hdg));
                 int b1 = Mathf.RoundToInt(Mathf.Repeat(nBrg + 90f, 360f)) % 360, b2 = Mathf.RoundToInt(Mathf.Repeat(nBrg + 270f, 360f)) % 360;
                 if (b1 != lastB1 || b2 != lastB2 || irBanner) { lastB1 = b1; lastB2 = b2; Set("rmap.notch", S("notch.word") + " " + b1.ToString("000") + "/" + b2.ToString("000")); }
@@ -826,6 +1342,15 @@ namespace NukeOps.NX
             else { if (lastB1 != -1) Set("rmap.notch", ""); lastB1 = lastB2 = -1; notchPhase = -1; }
             notchPhase = -1;
             NotchPhase(now);
+#if NXF_ARGUS
+            if (talosBus != null && talosScope == null && tx.TryGetValue("rmap.notch", out var scopeText))
+                talosScope = new TalosScope(win, scopeText.font, ToWin, Line);
+            talosScope?.Draw(talosBus, c, ringPx, true);
+            if (talosBus != null && signatureMeter == null && tx.TryGetValue("rmap.notch", out var meterText))
+                signatureMeter = new SignatureMeter(win, meterText.font, ToWin, Line);
+            if (talosBus != null) talosBus.Signature.Refresh(ac, talosBus.BaysOpen);
+            signatureMeter?.Draw(talosBus, talosBus?.Signature, c, ringPx);
+#endif
             // list: a row is written only when its code, bearing, state or colour changed
             int rows = Mathf.RoundToInt(F("list.rows"));
             if (lstCode == null || lstCode.Length != rows)

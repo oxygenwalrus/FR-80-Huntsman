@@ -19,14 +19,50 @@ namespace NukeOps.NX
     // BINGO is a configured reserve (BingoKg), not a game value.
     public sealed class HuntsmenScreenLogic : MonoBehaviour
     {
+#if NXF_ARGUS
+        TalosBus argus;
+        PilotGlass glass;
+        ArgusPanels panels;
+        bool panelsFailed;
+        bool stripRtb;
+
+        void LateUpdate()
+        {
+            if (panelsFailed || (argus == null && panels == null)) return;
+            try
+            {
+                var state = argus != null && !broken ? argus.State : default;
+                if (panels == null && (state.BannerText != null || state.RtbActive || state.PulseDamagePanel)
+                    && TX.TryGetValue("cw.l1", out var source) && source != null && source.font != null)
+                {
+                    panels = new ArgusPanels(root, source.font);
+                    RefreshTheme(true);
+                }
+                panels?.Draw(state);
+            }
+            catch (Exception e)
+            {
+                panelsFailed = true;
+                OnDisable();
+                Plugin.Log.LogWarning("ARGUS panels disabled: " + e);
+            }
+        }
+
+        void OnDisable() { panels?.Dispose(); panels = null; }
+        int BingoKg = 1200;
+        string BingoStr = "1200";
+        bool showingRtb;
+#else
         const float BingoKg = 1200f;                  // layout JSON bingo_kg
+#endif
         static readonly Dictionary<string, Color> P = new Dictionary<string, Color>
         {
             ["green"] = C(26, 255, 90), ["mid"] = C(70, 225, 120), ["dim"] = C(168, 222, 186), ["faint"] = C(52, 104, 72), ["amber"] = C(255, 176, 32),
             ["red"] = C(255, 48, 40), ["white"] = C(225, 235, 230), ["grey"] = C(160, 170, 165), ["grid"] = C(22, 70, 40), ["bg"] = C(7, 11, 9),
             ["selfill"] = C(8, 52, 26), ["ambfill"] = C(60, 38, 6), ["redfill"] = C(90, 16, 12), ["panel"] = C(12, 21, 16), ["pbord"] = C(30, 86, 52),
             ["tabtxt"] = C(180, 236, 198), ["fired"] = C(70, 105, 82), ["tankback"] = C(4, 20, 10), ["fill_ok"] = C(11, 84, 40), ["fill_caution"] = C(160, 104, 12),
-            ["fill_fail"] = C(160, 30, 24),
+            ["fill_fail"] = C(160, 30, 24), ["sil"] = C(14, 44, 26), ["ptab"] = C(20, 50, 32), ["hatch"] = C(46, 98, 64),
+            ["tape"] = C(6, 10, 8), ["radarbg"] = C(3, 8, 5), ["edge"] = C(70, 160, 105), ["cyan"] = C(56, 224, 255),
         };
         static Color C(int r, int g, int b) => new Color(r / 255f, g / 255f, b / 255f, 1f);
         static readonly Dictionary<string, string> hexCache = new Dictionary<string, string>();
@@ -35,7 +71,19 @@ namespace NukeOps.NX
         // ------------------------------------------------------------------------------------------------ state
         Aircraft ac;
         Transform root;
-        Sprite sprDisc, sprRingDot;
+        readonly HuntsmenMfdTheme mfdTheme = new HuntsmenMfdTheme();
+        bool themeFailed;
+        void RefreshTheme(bool newPanels = false)
+        {
+            if (themeFailed || root == null) return;
+            try { mfdTheme.Refresh(root, P, newPanels); }
+            catch (Exception e)
+            {
+                themeFailed = true;
+                Plugin.Log.LogWarning("Huntsman MFD theme updates disabled: " + e);
+            }
+        }
+        Sprite sprDisc, sprRing;
         readonly Dictionary<string, Transform> T = new Dictionary<string, Transform>();
         readonly Dictionary<string, Text> TX = new Dictionary<string, Text>();
         readonly Dictionary<string, Image> IM = new Dictionary<string, Image>();
@@ -59,6 +107,10 @@ namespace NukeOps.NX
             "Slat_Inner_L", "Slat_Inner_R", "Slat_Mid_L", "Slat_Mid_R", "Slat_Outer_L", "Slat_Outer_R",
             "Elevon_Inner_L", "Elevon_Inner_R", "Elevon_Outer_L", "Elevon_Outer_R", "Tiperon_L", "Tiperon_R", "GEAR" };
         const int ZEngL = 6, ZEngR = 7, ZCentre = 2, ZGear = 30;
+#if NXF_ARGUS
+        static readonly string[] LossLabels = Array.ConvertAll(DmgZones, name =>
+            name.Replace("Fuselage_", "").Replace("_", " ").ToUpperInvariant() + " PART LOST");
+#endif
         // The fault list under the picture names major components, not parts (director 2026-11-30: "We can be a bit smarter with the damage text focusing it on
         // major components and doing a bit of bundling, for example engines can be one. The wings can be grouped together etc"). The picture stays per part.
         // Each line: the group's worst part; "PART LOST" when one of its parts is gone; engines also carry their state (FAIL / DMG). Intakes go with their engine.
@@ -83,21 +135,28 @@ namespace NukeOps.NX
 
         // ---- ids and strings made once (audit 2.1 / 2.2: no string built from a counter in the 4 Hz block, no Find in the per-frame path)
         static string[] Ids(string pre, string post, int n) { var a = new string[n]; for (int i = 0; i < n; i++) a[i] = pre + i + post; return a; }
-        static string[] MakeStn(string post) { var a = new string[8]; for (int c = 0; c < 4; c++) for (int s = 0; s < 2; s++) a[c * 2 + s] = "stn." + Codes[c] + "." + s + post; return a; }
-        static readonly string[] StnId = MakeStn(""), StnCode = MakeStn(".code");     // [code * 2 + side] of the four marker sets
-        static readonly string[] HdoorId = Ids("hdoor.", "", 2), DotId = Ids("Dot_", "", 24), TileId = Ids("Tile_", "", 3);
-        static readonly string[] BayKeys = { "FB", "RB", "WB" }, BayBox = { "Bay_FB", "Bay_RB", "Bay_WB" }, DoorSide = { "Door_l", "Door_r" };
+        // stores page (hs_layout.py stores()): one station per mounting point, [code * 2 + side] of the four wing codes, then the three bays
+        static readonly string[] StKey = { "HW0", "HW1", "HL0", "HL1", "PI0", "PI1", "PO0", "PO1", "FB", "RB", "WB" };
+        static string[] CodeIds(string pre, string post) { var a = new string[StKey.Length]; for (int i = 0; i < a.Length; i++) a[i] = pre + StKey[i] + post; return a; }
+        static readonly string[] WBox = CodeIds("w.", ".box"), WIcon = CodeIds("w.", ".icon"), WNum = CodeIds("w.", ".n"), WDl = CodeIds("w.", ".dl"), WDr = CodeIds("w.", ".dr"),
+            FvId = CodeIds("fv.", "");
+        static readonly string[] Kinds = { "lrm", "irm", "agm", "arm", "bomb", "pod" };      // hs_layout.py WEAPON_SHAPES
+        static readonly float[] DotSize = { 5.2f, 3.6f, 7.2f, 6f, 6.8f, 6f };                // front-view dot by weapon kind
+        const int KPod = 5;
+        const float LongRangeM = 25000f;                                                     // an air-to-air missile reaching this far is drawn as the long one
         static readonly string[] EngPanel = Ids("eng.", ".panel", 2), EngStateId = Ids("eng.", ".state", 2), EngRpmId = Ids("eng.", ".rpm", 2), EngThrId = Ids("eng.", ".thr", 2),
             EngRpmV = Ids("eng.", ".rpm.v", 2), EngThrV = Ids("eng.", ".thr.v", 2);
         static string[] ZoneIds(string post) { var a = new string[Zones.Length]; for (int i = 0; i < a.Length; i++) a[i] = "tank." + Zones[i] + post; return a; }
         static readonly string[] TankFill = ZoneIds(".fill"), TankLine = ZoneIds(".line"), TankPct = ZoneIds(".pct");
-        static readonly string[] DmS = Ids("dm.", ".s", 3);
+        static readonly string[] DmS = Ids("dm.", ".s", 3), DmV = Ids("dm.", ".v", 3), DmRow = Ids("dm.", ".row", 3), DmTick = Ids("dm.", ".tick", 3),
+            DmBar = Ids("dm.", ".bar", 3), DmLvl = Ids("dm.", ".lvl", 3);
+        static readonly string[] DmRim = Array.ConvertAll(DmgZones, n => "dm.rim." + n);
         static readonly string[] numStr = new string[1024], slashStr = new string[1024], pctStr = new string[201];
         static string N(int n) => n >= 0 && n < numStr.Length ? numStr[n] ?? (numStr[n] = n.ToString()) : n.ToString();
         static string Sl(int n) => n >= 0 && n < slashStr.Length ? slashStr[n] ?? (slashStr[n] = "/" + n) : "/" + n;
         static string Pct(int n) => n >= 0 && n < pctStr.Length ? pctStr[n] ?? (pctStr[n] = n + "%") : n + "%";
 
-        sealed class Slot { public int n, cap; public bool any; public string store = ""; public int ln = -1, lc = -1; public string label = ""; }
+        sealed class Slot { public int n, cap, kind = -1; public bool any; public string store = ""; public WeaponInfo info; }
         sealed class SetInfo { public string code, letter; public List<Hardpoint> hps = new List<Hardpoint>(); public List<int> side = new List<int>(); }
         readonly List<SetInfo> sets = new List<SetInfo>();
         readonly Dictionary<int, int> capSeen = new Dictionary<int, int>();   // hardpoint index -> rounds when first seen (the loaded capacity)
@@ -110,22 +169,40 @@ namespace NukeOps.NX
             if (root == null) return;
             var s = tacScreen.gameObject.AddComponent<HuntsmenScreenLogic>();
             s.ac = aircraft as Aircraft; s.root = root;
+#if NXF_ARGUS
+            try
+            {
+                s.argus = TalosBus.Attach(s.ac);
+                if (s.argus != null)
+                {
+                    s.BingoKg = s.argus.Reserve;
+                    s.BingoStr = s.BingoKg.ToString();
+                }
+            }
+            catch (Exception e) { Plugin.Log.LogWarning("ARGUS unavailable: " + e); }
+#endif
             foreach (var app in tacScreen.GetComponentsInChildren<HUDApp>(true)) if (!app.gameObject.activeInHierarchy) s.sleeping.Add(app);
             GuardTargetCam(s.ac);
             if (s.ac == null) { Plugin.Log.LogWarning("Huntsmen screens: not an Aircraft, screens stay static"); return; }
             foreach (var t in root.GetComponentsInChildren<Transform>(true)) s.T[t.name] = t;
             foreach (var kv in s.T) { var tx = kv.Value.GetComponent<Text>(); if (tx != null && !s.TX.ContainsKey(kv.Key)) s.TX[kv.Key] = tx; }
             foreach (var kv in s.T) { var im = kv.Value.GetComponent<Image>(); if (im != null && !s.IM.ContainsKey(kv.Key)) s.IM[kv.Key] = im; }
-            var d0 = root.Find("stn.HW.0/Dot_0")?.GetComponent<Image>();
-            var r0 = root.Find("stn.HW.0/RingTpl")?.GetComponent<Image>();
-            s.sprDisc = d0 != null ? d0.sprite : null;
-            s.sprRingDot = r0 != null ? r0.sprite : s.sprDisc;
             EnsureFonts(root);
             ScreenCrisp.Attach(tacScreen, root, aircraft);         // own supersampled render texture when the prefab carries render parameters (Data/nx_screens_<aircraft>.json)
             s.Bind();
+            s.CacheUplift();
             s.CachePfd();
             HuntsmenRadarMap.Attach(tacScreen, root, s.ac);         // main radar screen as map + radar warning overlay when the prefab has Canvas/NxHuntsmen/radarmap
             HuntsmenCombatPortal.Attach(tacScreen, root, s.ac);     // 6th-gen unified fused attack + EW portal over left PFD horizon on target lock
+#if NXF_ARGUS
+            if (TalosBus.Overlay != null && NxOwn.Is(s.ac))
+            {
+                s.glass = s.ac.GetComponent<PilotGlass>() ?? s.ac.gameObject.AddComponent<PilotGlass>();
+                s.glass.Advisory = s.argus;
+                s.glass.Reserve = s.BingoKg;
+                ArgusRecovery.Attach(tacScreen, root, s.ac, s.glass);
+            }
+#endif
             Plugin.Log.LogInfo($"Huntsmen tac screen: {s.T.Count} named objects, {s.engines.Count} engines, {s.sets.Count} hardpoint sets");
         }
 
@@ -198,6 +275,10 @@ namespace NukeOps.NX
             {
                 int idx = i; var eng = list[i];
                 Action dmg = () => engDamaged[idx] = true, dis = () => engFailed[idx] = true;
+#if NXF_ARGUS
+                dmg += () => ac.GetComponent<FcsShaper>()?.Handling?.Engine(idx,.35f);
+                dis += () => ac.GetComponent<FcsShaper>()?.Handling?.Engine(idx,1);
+#endif
                 eng.OnEngineDamage += dmg; eng.OnEngineDisable += dis;
                 unsubscribe.Add(() => { eng.OnEngineDamage -= dmg; eng.OnEngineDisable -= dis; });
                 engines.Add(eng);
@@ -206,8 +287,15 @@ namespace NukeOps.NX
             Action<Aircraft.OnRadarWarning> rw = w =>
             {
                 if (w.emitter == null) return;
+#if NXF_ARGUS
+                float brg = float.NaN;
+                if (TalosBus.TryTrack(ac, w.emitter, out var position, out _))
+                    brg = TalosBus.Heading(position - ac.GlobalPosition().AsVector3());
+                else if (argus != null && argus.TryBearing(w.emitter, out float bearing)) brg = bearing;
+#else
                 var d = w.emitter.transform.position - ac.transform.position;
                 float brg = Mathf.Repeat(Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg, 360f);
+#endif
                 string nm = w.emitter.definition != null ? (!string.IsNullOrEmpty(w.emitter.definition.code) ? w.emitter.definition.code : w.emitter.definition.unitName) : "RADAR";
                 rwr.RemoveAll(r => r.name == nm && Mathf.Abs(Mathf.DeltaAngle(r.bearing, brg)) < 3f);
                 rwr.Add((Time.unscaledTime, brg, w.detected, w.isTarget, nm.ToUpperInvariant()));
@@ -290,11 +378,15 @@ namespace NukeOps.NX
             if (ac == null || broken) return;
             int stamp = Screen.width * 31 + Screen.height;                      // review S5: the readouts are written only when their number changes, so a change of the layout (a resolution / UI-scale change) must refit them all
             if (stamp != layoutStamp) { if (layoutStamp != 0) ResetReadouts(); layoutStamp = stamp; }
-            try { UpdatePfd(); UpdateAlertFlash(); errPfd = 0; }
+            try { UpdatePfd(); UpdateAlertFlash(); AnimateStripGauges(); errPfd = 0; }
             catch (Exception e) { Fail("flight display", e, ref errPfd); }
+#if NXF_ARGUS
+            if ((showingRtb || stripRtb) && (argus == null || !argus.State.RtbActive)) next = 0;
+#endif
             if (broken || Time.unscaledTime < next) return;
             next = Time.unscaledTime + 0.25f;
-            try { UpdateWeapons(); UpdateEngines(); UpdateFuel(); UpdateStrip(); UpdateSystems(); errBlock = 0; }
+            RefreshTheme();
+            try { UpdateWeapons(); UpdateEngines(); UpdateFuel(); UpdateSystems(); UpdateStrip(); errBlock = 0; }
             catch (Exception e) { Fail("pages", e, ref errBlock); }
         }
 
@@ -509,13 +601,18 @@ namespace NukeOps.NX
         {
             var sl = pool[c, s];
             if (sl == null) pool[c, s] = sl = new Slot();
-            sl.n = 0; sl.cap = 0; sl.any = false; sl.store = store;
+            sl.n = 0; sl.cap = 0; sl.any = false; sl.store = store; sl.kind = -1; sl.info = null;
             return sl;
         }
-        static string Rounds(Slot sl)
+        // the drawn weapon type from the game's own flags (checked against the 81 weapons of 0.34.1: bombs, anti-radiation, air-to-air by reach, air-to-ground, pods and guns)
+        static int KindOf(WeaponInfo i)
         {
-            if (sl.ln != sl.n || sl.lc != sl.cap) { sl.ln = sl.n; sl.lc = sl.cap; sl.label = sl.n + "/" + sl.cap; }
-            return sl.label;
+            if (i.bomb || i.glideBomb) return 4;
+            if (i.gun || i.jammer || i.energy || i.cargo || i.troops || i.sling || !i.missile) return KPod;
+            var e = i.effectiveness;
+            if (e.antiRadar > Mathf.Max(e.antiAir, e.antiSurface)) return 3;
+            if (e.antiAir > e.antiSurface) return i.targetRequirements.maxRange >= LongRangeM ? 0 : 1;
+            return 2;
         }
 
         void Collect()
@@ -532,26 +629,26 @@ namespace NukeOps.NX
                 {
                     int idx = si.hps[i].HardpointIndex;
                     if (!wm.HardpointsIndexes.TryGetValue(idx, out var list) || list == null) continue;
-                    int n = 0, cap = 0; string name = "";
+                    int n = 0, cap = 0, kind = -1; string name = ""; WeaponInfo info = null;
                     for (int k = 0; k < list.Count; k++)
                     {
                         var w = list[k];
                         if (w == null) continue;
                         n += w.ammo; cap += Mathf.Max(w.ammo, w.GetFullAmmo());
+                        if (kind < 0 && w.info != null) { kind = KindOf(w.info); info = w.info; }
                         if (name == "" && w.info != null) name = (string.IsNullOrEmpty(w.info.shortName) ? w.info.weaponName : w.info.shortName ?? "").ToUpperInvariant();
                     }
                     if (cap == 0) continue;
                     int s = si.side[i] > 0 ? 1 : 0;
                     if (tmp[s] == null) tmp[s] = Fresh(ci, s, name);
                     tmp[s].n += n; tmp[s].cap += cap; tmp[s].any = true;
+                    if (tmp[s].kind < 0) { tmp[s].kind = kind; tmp[s].info = info; }
                 }
                 if (tmp[0] == null && tmp[1] == null) continue;
                 for (int s = 0; s < 2; s++) if (tmp[s] != null) slots[ci, s] = tmp[s];
                 letters[ci] = si.letter;
             }
         }
-
-        static string RoundsCol(int n, int cap, bool sel) => n == 0 ? (sel ? "amber" : "grey") : n < cap ? "white" : (sel ? "green" : "mid");
 
         static bool AnyOf(List<Weapon> l, WeaponStation st)
         {
@@ -576,6 +673,12 @@ namespace NukeOps.NX
             Collect();
             var wm = ac.weaponManager;
             var st = wm != null ? wm.currentWeaponStation : null;
+#if NXF_ARGUS
+            var advisory = argus != null ? argus.State : default;
+            var recommended = advisory.PulseStoresPanel && advisory.RecommendedStation >= 0
+                && advisory.RecommendedStation < ac.weaponStations.Count ? ac.weaponStations[advisory.RecommendedStation] : null;
+            Color storePulse = Color.Lerp(P["pbord"], ArgusHmd.Cyan, 0.55f + 0.45f * Mathf.Cos(Time.time * 8f));
+#endif
             int selCode = -1;
             if (st != null)
                 for (int c = 0; c < 7 && selCode < 0; c++)
@@ -586,164 +689,92 @@ namespace NukeOps.NX
                         for (int h = 0; h < si.hps.Count; h++)
                             if (wm.HardpointsIndexes.TryGetValue(si.hps[h].HardpointIndex, out var l) && l != null && AnyOf(l, st)) { selCode = c; break; }
                     }
-            int fired = 0;
-            for (int c = 0; c < 7; c++) for (int s = 0; s < 2; s++) if (slots[c, s] != null) fired += slots[c, s].cap - slots[c, s].n;
-            bool wbLoaded = slots[6, 0] != null;
-            // dot-based wing/heater markers (HW HL PI PO): empty hardpoints completely hidden
-            for (int c = 0; c < 4; c++)
-                for (int s = 0; s < 2; s++)
+            // one station per mounting point: the weapon as carried, the number left, the box of the selected (white) or suggested (cyan) one, open bay doors, its dot in the front view
+            bool wbLoaded = slots[6, 0] != null || slots[6, 1] != null;
+            for (int i = 0; i < StKey.Length; i++)
+            {
+                bool bay = i >= 8;
+                int c = bay ? i - 4 : i / 2, n = 0, cap = 0, kind = -1; WeaponInfo info = null;
+                if (!bay || (c == 6) == wbLoaded)                                     // the whole-bay load stands alone, else front and rear
+                    for (int s = 0; s < 2; s++)
+                    {
+                        var sl = bay || s == i % 2 ? slots[c, s] : null;
+                        if (sl == null) continue;
+                        n += sl.n; cap += sl.cap; if (kind < 0) { kind = sl.kind; info = sl.info; }
+                    }
+                bool on = cap > 0, sel = on && c == selCode, rec = false;
+#if NXF_ARGUS
+                rec = on && RecommendsStore(recommended, Codes[c], bay ? -1 : i % 2);
+#endif
+                if (kind < 0) kind = KPod;
+                Show(WBox[i], sel || rec); Show(WIcon[i], on); Show(FvId[i], on);
+                bool open = on && HardpointDoorsOpen(Codes[c]);
+                Show(WDl[i], open); Show(WDr[i], open);
+                if (!on) { Txt(WNum[i], ""); continue; }
+                string col = sel ? "white" : rec ? "cyan" : n == 0 ? "amber" : "mid";
+                float h = kindH[kind];
+                if (sel || rec)
                 {
-                    string id = StnId[c * 2 + s];
-                    if (!T.TryGetValue(id, out var node)) continue;
-                    var sl = slots[c, s]; bool sel = c == selCode;
-                    bool showStn = sl != null;
-                    node.gameObject.SetActive(showStn);
-                    if (T.TryGetValue(StnCode[c * 2 + s], out var codeT))
-                    {
-                        codeT.gameObject.SetActive(showStn);
-                        if (showStn)
-                        {
-                            var mk = node.GetComponent<Marker>();
-                            if (!mk) { var r0 = (RectTransform)node; mk = node.gameObject.AddComponent<Marker>(); mk.cx = r0.anchoredPosition.x; mk.cy = -r0.anchoredPosition.y; }
-                            int cap = Mathf.Min(sl.cap, 8), cols = cap > 3 ? 2 : 1, rows = (cap + cols - 1) / cols;
-                            float bw = cols * 6f + 1f, bh = rows * 6f + 2f;
-                            Place(node, mk.cx - bw * 0.5f, mk.cy - bh * 0.5f, bw, bh);
-                            for (int i = 0; i < 8; i++)
-                            {
-                                var dot = node.Find(DotId[i]);
-                                if (dot == null) continue;
-                                bool on = i < cap;
-                                dot.gameObject.SetActive(on);
-                                if (!on) continue;
-                                Place(dot, 1f + (i % cols) * 6f, 1f + (i / cols) * 6f, 5f, 5f);
-                                var im = dot.GetComponent<Image>();
-                                bool loaded = i < sl.n;
-                                im.sprite = loaded ? sprDisc : sprRingDot;
-                                im.color = P[loaded ? (sel ? "green" : "mid") : (sel ? "amber" : "fired")];
-                            }
-                            var ct = codeT.GetComponent<Text>();
-                            bool above = c == 1 || c == 2;
-                            HuntsmenTextFit.Apply(ct, StnCode[c * 2 + s], Codes[c] + " " + N(sl.n));
-                            ct.color = P[sel ? "white" : "mid"];
-                            float nudge = c == 0 ? (s == 0 ? -3f : 3f) : 0f;
-                            var cr = (RectTransform)codeT; cr.pivot = new Vector2(0.5f, above ? 0f : 1f); ct.alignment = above ? TextAnchor.LowerCenter : TextAnchor.UpperCenter;
-                            cr.anchoredPosition = new Vector2(mk.cx + nudge, -(above ? mk.cy - bh * 0.5f - 1f : mk.cy + bh * 0.5f + 2f));
-                        }
-                    }
+                    BoxSize(WBox[i], 16f, h + 20f);
+                    RectCol(WBox[i], sel ? "selfill" : "bg", sel ? "white" : "cyan");
                 }
-            for (int s = 0; s < 2; s++)
-                if (T.TryGetValue(HdoorId[s], out var hd) && T.TryGetValue(StnId[0 * 2 + s], out var a) && T.TryGetValue(StnId[1 * 2 + s], out var b2))
+                if (IM.TryGetValue(WIcon[i], out var icon))
                 {
-                    bool anyHtr = slots[0, s] != null || slots[1, s] != null;
-                    hd.gameObject.SetActive(anyHtr);
-                    if (!anyHtr) continue;
-                    float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
-                    for (int hc = 0; hc < 2; hc++)
-                    {
-                        if (slots[hc, s] == null) continue;
-                        var rr0 = (RectTransform)(hc == 0 ? a : b2);
-                        x0 = Mathf.Min(x0, rr0.anchoredPosition.x); y0 = Mathf.Min(y0, -rr0.anchoredPosition.y);
-                        x1 = Mathf.Max(x1, rr0.anchoredPosition.x + rr0.sizeDelta.x); y1 = Mathf.Max(y1, -rr0.anchoredPosition.y + rr0.sizeDelta.y);
-                    }
-                    x0 -= 2f; y0 -= 2f; x1 += 2f; y1 += 2f;
-                    Place(hd, x0, y0, x1 - x0, y1 - y0);
-                    float w = x1 - x0, h2 = y1 - y0;
-                    ((RectTransform)hd.Find("t")).sizeDelta = new Vector2(w, 1f);
-                    var bb = (RectTransform)hd.Find("b"); bb.sizeDelta = new Vector2(w, 1f); bb.anchoredPosition = new Vector2(0f, -(h2 - 1f));
-                    var ll = (RectTransform)hd.Find("l"); ll.sizeDelta = new Vector2(1f, h2);
-                    var rr = (RectTransform)hd.Find("r"); rr.sizeDelta = new Vector2(1f, h2); rr.anchoredPosition = new Vector2(w - 1f, 0f);
-                    bool open = HardpointDoorsOpen("HW") || HardpointDoorsOpen("HL");
-                    var col = P[open ? "white" : "dim"];
-                    for (int ci = 0; ci < hd.childCount; ci++) hd.GetChild(ci).GetComponent<Image>().color = col;
+                    var own = StationIcons.For(info, h);
+                    icon.sprite = own != null ? (n == 0 ? own.Hollow : own.Full) : n == 0 ? sprHollow[kind] : sprFull[kind];
+                    icon.color = P[col];
+                    float w = own != null ? own.Width : 14f;
+                    icon.rectTransform.sizeDelta = new Vector2(w, h);
+                    icon.rectTransform.anchoredPosition = new Vector2(iconMid[i] - w * 0.5f, icon.rectTransform.anchoredPosition.y);
                 }
-            // bays (halves or whole bay, dot-based, empty hidden)
-            var bays = T.TryGetValue("bays", out var bt) ? bt : null;
-            if (bays != null)
-                for (int bi = 0; bi < 3; bi++)
+                Txt(WNum[i], N(n), col);
+                if (TX.TryGetValue(WNum[i], out var num)) num.rectTransform.anchoredPosition = new Vector2(numAt[i].x, numAt[i].y + (kindH[0] - h));     // under the weapon, whatever its length
+                if (IM.TryGetValue(FvId[i], out var dot))
                 {
-                    string k = BayKeys[bi];
-                    int c = Array.IndexOf(Codes, k);
-                    var box = bays.Find(BayBox[bi]);
-                    bool hasAny = slots[c, 0] != null || slots[c, 1] != null;
-                    bool visible = (k == "WB" ? wbLoaded : !wbLoaded) && hasAny;
-                    box.gameObject.SetActive(visible);
-                    if (!visible) continue;
-                    bool sel = c == selCode;
-                    var rt = (RectTransform)box; float bh = rt.sizeDelta.y;
-                    box.Find("b").GetComponent<Image>().color = P[sel ? "green" : "pbord"];
-                    box.Find("f").GetComponent<Image>().color = P[sel ? "selfill" : "bg"];
-                    int bayTot = (slots[c, 0] != null ? slots[c, 0].n : 0) + (slots[c, 1] != null ? slots[c, 1].n : 0);
-                    var lab = box.Find("lab").GetComponent<Text>();
-                    HuntsmenTextFit.Apply(lab, "bay.lab", k + " " + N(bayTot)); lab.color = P[sel ? "white" : "mid"];
-                    for (int pi = 0; pi < 24; pi++) { var p = box.Find(DotId[pi]); if (p != null && p.gameObject.activeSelf) p.gameObject.SetActive(false); }
-                    float hw = 15f;
-                    if (k == "WB")
-                    {
-                        var sl = slots[6, 0] ?? slots[6, 1];
-                        if (sl != null)
-                        {
-                            int cap = Mathf.Min(sl.cap, 24), cols = cap > 8 ? 4 : 3, rows = (cap + cols - 1) / cols;
-                            float gw = cols * 6f - 1f, gx0 = hw - gw * 0.5f, pitch = Mathf.Max(6f, Mathf.Min(10f, (bh - 16f) / Mathf.Max(1, rows)));
-                            for (int i = 0; i < cap; i++)
-                            {
-                                var dot = box.Find(DotId[i]); if (dot == null) continue;
-                                dot.gameObject.SetActive(true);
-                                Place(dot, gx0 + (i % cols) * 6f, 15f + (i / cols) * pitch, 5f, 5f);
-                                var im = dot.GetComponent<Image>();
-                                bool loaded = i < sl.n;
-                                im.sprite = loaded ? sprDisc : sprRingDot;
-                                im.color = P[loaded ? (sel ? "green" : "mid") : "fired"];
-                            }
-                        }
-                    }
-                    else
-                        for (int s = 0; s < 2; s++)
-                        {
-                            var sl = slots[c, s]; if (sl == null) continue;
-                            int cap = Mathf.Min(sl.cap, 12), cols = cap > 4 ? 2 : 1;
-                            float gx0 = s == 0 ? 3f : hw + 3f;
-                            for (int i = 0; i < cap; i++)
-                            {
-                                var dot = box.Find(DotId[s * 12 + i]); if (dot == null) continue;
-                                dot.gameObject.SetActive(true);
-                                Place(dot, gx0 + (i % cols) * 6f, 14f + (i / cols) * 6f, 5f, 5f);
-                                var im = dot.GetComponent<Image>();
-                                bool loaded = i < sl.n;
-                                im.sprite = loaded ? sprDisc : sprRingDot;
-                                im.color = P[loaded ? (sel ? "green" : "mid") : "fired"];
-                            }
-                        }
-                    bool open = HardpointDoorsOpen(k);
-                    for (int di = 0; di < 2; di++)
-                    {
-                        var d = (RectTransform)box.Find(DoorSide[di]);
-                        d.GetComponent<Image>().color = P[open ? "white" : "dim"];
-                        d.localRotation = open ? Quaternion.Euler(0f, 0f, (di == 0 ? 1f : -1f) * Mathf.Atan2(6f, bh - 4f) * Mathf.Rad2Deg) : Quaternion.identity;
-                    }
+                    dot.sprite = n == 0 ? sprRing : sprDisc;
+                    dot.color = P[col];
+                    float d = DotSize[kind];
+                    Place(dot.transform, dotAt[i].x - d * 0.5f, dotAt[i].y - d * 0.5f, d, d);
                 }
-            // bar and 2-line footer
-            string setName = selCode >= 0 ? SetName(selCode) : "-";
+#if NXF_ARGUS
+                if (rec && !sel)
+                {
+                    if (T.TryGetValue(WBox[i], out var bt) && bt.Find("b") is Transform border) border.GetComponent<Image>().color = storePulse;
+                    if (TX.TryGetValue(WNum[i], out var pt)) pt.color = storePulse;
+                }
+#endif
+            }
+            // the selected weapon and how many; the flight display's SELECTED SET carries the set's name
             int ammo = 0, full = 0; string storeName = "";
-            if (selCode >= 0) for (int s = 0; s < 2; s++) if (slots[selCode, s] != null) { ammo += slots[selCode, s].n; full += slots[selCode, s].cap; storeName = slots[selCode, s].store; }
+            if (selCode >= 0) { SetName(selCode); for (int s = 0; s < 2; s++) if (slots[selCode, s] != null) { ammo += slots[selCode, s].n; full += slots[selCode, s].cap; storeName = slots[selCode, s].store; } }
             bool reloading = st != null && st.Reloading;
             bool lowAmmo = reloading || (selCode >= 0 && ammo == 0);
-            string status = selCode < 0 ? "" : reloading ? "RELOAD" : "READY";
-            Txt("st.chip", setName);
-            Rich("st.line", (storeName, "white"), ("  ", "white"), (N(ammo), lowAmmo ? "amber" : "white"),
-                (Sl(full), lowAmmo ? "amber" : "mid"), ("  ", "white"), (status, reloading ? "amber" : "mid"));
-            bool safe = st == null || st.SafetyIsOn(ac);
-            Txt("st.safe", safe ? "SAFE" : "ARMED", safe ? "mid" : "white");
-            RectCol("st.safebox", safe ? "bg" : "selfill", safe ? "pbord" : "green");
-            Rich("st.sel", (storeName, "white"), ("  ", "white"), (N(ammo), lowAmmo ? "amber" : "white"), (Sl(full), lowAmmo ? "amber" : "mid"));
-            Unit tgt = st != null ? st.GetStationTarget() : null;
-            Txt("st.tgtname", tgt != null ? (tgt.unitName ?? "").ToUpperInvariant() : "NONE", tgt != null ? "white" : "dim");
-            Txt("st.tgtrng", tgt != null ? (Vector3.Distance(ac.transform.position, tgt.transform.position) / 1000f).ToString("0.0") + " KM" : "");
-            Txt("st.fired", N(fired));
-            // flight display: the selected set (name and rounds only; the stores page holds the rest)
+            Txt("wsel.name", selCode >= 0 ? storeName : "NO WEAPON", selCode >= 0 ? "white" : "dim");
+            Txt("wsel.n", selCode >= 0 ? N(ammo) : "", lowAmmo ? "amber" : "white");
             Txt("pfd.settitle", selCode >= 0 ? setTitleCache[selCode] : "SELECTED SET -");
             Txt("pfd.store", storeName);
             Rich("pfd.count", (N(ammo), lowAmmo ? "amber" : "white"), (Sl(full), lowAmmo ? "amber" : "mid"));
         }
+
+#if NXF_ARGUS
+        bool RecommendsStore(WeaponStation station, string code, int side)
+        {
+            if (station == null) return false;
+            var wm = ac.weaponManager;
+            for (int q = 0; q < sets.Count; q++)
+            {
+                var set = sets[q];
+                if (set.code != code) continue;
+                for (int i = 0; i < set.hps.Count; i++)
+                {
+                    if (side >= 0 && side != (set.side[i] > 0 ? 1 : 0)) continue;
+                    if (wm.HardpointsIndexes.TryGetValue(set.hps[i].HardpointIndex, out var weapons)
+                        && weapons != null && AnyOf(weapons, station)) return true;
+                }
+            }
+            return false;
+        }
+#endif
 
         bool HardpointDoorsOpen(string code)
         {
@@ -781,10 +812,11 @@ namespace NukeOps.NX
                 Txt(EngThrV[i], Pct(Mathf.RoundToInt(thr * 100f)), thr > 0f ? "white" : "red");
             }
         }
-        void Dial(string id, float frac, string state)
+        void Dial(string id, float frac, string state) => DialCol(id, frac, frac > 0f ? EngCol(state) : "red");
+        void DialCol(string id, float frac, string col)
         {
             if (!T.TryGetValue(id, out var d)) return;
-            var arc = d.Find("Arc").GetComponent<Image>(); arc.fillAmount = 0.75f * frac; arc.color = P[frac > 0f ? EngCol(state) : "red"];
+            var arc = d.Find("Arc").GetComponent<Image>(); arc.fillAmount = 0.75f * frac; arc.color = P[col];
             d.Find("Needle").localRotation = Quaternion.Euler(0f, 0f, -(135f + 270f * frac + 90f));
         }
 
@@ -793,7 +825,9 @@ namespace NukeOps.NX
         readonly Dictionary<FuelTank, string> tankKeys = new Dictionary<FuelTank, string>();      // the part name of each tank, made once
         int fKg = int.MinValue, fMass = int.MinValue, fTwr = int.MinValue, fMm = int.MinValue, fRange = int.MinValue, fFlow = int.MinValue;
         string fBingo, fKgState;
+#if !NXF_ARGUS
         static readonly string BingoStr = ((int)BingoKg).ToString();
+#endif
         void UpdateFuel()
         {
             float cap = 0f, kg = 0f;
@@ -835,6 +869,9 @@ namespace NukeOps.NX
             float gs = 0f; var rb = ac.CockpitRB(); if (rb != null) gs = new Vector2(rb.velocity.x, rb.velocity.z).magnitude * 3.6f;
             bool havFlow = flow > 1f && kg > 0f;
             int mm = havFlow ? Mathf.RoundToInt(kg / flow) : -1, rangeKm = havFlow ? Mathf.RoundToInt(kg / flow / 60f * gs) : -1, flowI = Mathf.RoundToInt(flow);
+#if NXF_ARGUS
+            if (glass != null) { glass.FuelKg = Mathf.RoundToInt(kg); glass.Minutes = mm; glass.RangeKm = rangeKm; }
+#endif
             if (mm != fMm || rangeKm != fRange || flowI != fFlow)                       // the three rich labels are rebuilt only when one of their numbers changed
             {
                 fMm = mm; fRange = rangeKm; fFlow = flowI;
@@ -850,6 +887,15 @@ namespace NukeOps.NX
                 }
             }
             string bs = kg <= BingoKg ? "red" : kg < 1.5f * BingoKg ? "amber" : "mid";
+#if NXF_ARGUS
+            bool rtb = bs == "red" && argus != null && argus.State.RtbActive;
+            if (showingRtb != rtb) { showingRtb = rtb; fBingo = null; }
+            if (rtb)
+            {
+                if (fBingo == null) { fBingo = bs; Rich("fu.bingo", (BingoStr, "white"), (" KG ", "dim"), ("RTB", bs)); }
+            }
+            else
+#endif
             if ((object)fBingo != (object)bs) { fBingo = bs; Rich("fu.bingo", (BingoStr, "white"), (" KG ", "dim"), (bs == "red" ? "CRIT" : bs == "amber" ? "LOW" : "OK", bs)); }
             // mass and TWR as the vanilla status gauges compute them; TWR counts only the engines that have not failed
             float mass = ac.GetMass();
@@ -873,8 +919,42 @@ namespace NukeOps.NX
         int alertFlash = -1;
         static readonly string[] b3 = new string[361];
         static string B3(int n) => n >= 0 && n < b3.Length ? b3[n] ?? (b3[n] = n.ToString("000")) : n.ToString("000");
-        static FieldInfo cmDisplay, cmAmmo;                          // the fields of the game's private countermeasure station class, resolved once from the first station
-        static readonly AccessTools.FieldRef<TailHook, bool> hookDeployedRef = MakeHookRef();
+        static FieldInfo cmDisplay, cmAmmo, cmEjectors;              // the fields of the game's private countermeasure station class, resolved once from the first station
+        float irDisp, irTgt, rcsDisp, rcsTgt, capDisp, capTgt;
+        string irCol = "green", rcsCol = "green", capCol = "green";
+        bool jamSelected, stripGaugesInit;
+        Image cmIrArc, cmRcsArc, cmCaretIm;
+        Transform cmIrNeedle, cmRcsNeedle;
+        bool stripGaugeRefsBound;
+
+        void BindStripGaugeRefs()
+        {
+            if (stripGaugeRefsBound) return;
+            stripGaugeRefsBound = true;
+            if (T.TryGetValue("cm.ir.dial", out var id)) { cmIrArc = id.Find("Arc")?.GetComponent<Image>(); cmIrNeedle = id.Find("Needle"); }
+            if (T.TryGetValue("cm.rcs.dial", out var rd)) { cmRcsArc = rd.Find("Arc")?.GetComponent<Image>(); cmRcsNeedle = rd.Find("Needle"); }
+            if (T.TryGetValue("cm.caret", out var ct)) cmCaretIm = ct.GetComponent<Image>();
+        }
+
+        void AnimateStripGauges()
+        {
+            if (!stripGaugesInit) return;
+            BindStripGaugeRefs();
+            float k = 1f - Mathf.Exp(-10f * Mathf.Clamp(Time.unscaledDeltaTime, 0f, 0.1f));
+            irDisp = Mathf.Lerp(irDisp, irTgt, k);
+            rcsDisp = Mathf.Lerp(rcsDisp, rcsTgt, k);
+            capDisp = Mathf.Lerp(capDisp, capTgt, k);
+            if (cmIrArc != null) { cmIrArc.fillAmount = 0.75f * irDisp; cmIrArc.color = P[irCol]; }
+            if (cmIrNeedle != null) cmIrNeedle.localRotation = Quaternion.Euler(0f, 0f, -(135f + 270f * irDisp + 90f));
+            if (cmRcsArc != null) { cmRcsArc.fillAmount = 0.75f * rcsDisp; cmRcsArc.color = P[rcsCol]; }
+            if (cmRcsNeedle != null) cmRcsNeedle.localRotation = Quaternion.Euler(0f, 0f, -(135f + 270f * rcsDisp + 90f));
+            if (jamSelected)
+            {
+                BoxSize("cm.cap.lvl", 49f * capDisp, 10f);
+                RectCol("cm.cap.lvl", capCol, null);
+            }
+        }
+        internal static readonly AccessTools.FieldRef<TailHook, bool> hookDeployedRef = MakeHookRef();
         static AccessTools.FieldRef<TailHook, bool> MakeHookRef() { try { return AccessTools.FieldRefAccess<TailHook, bool>("deployed"); } catch (Exception) { return null; } }
         TailHook hook;                                               // the aircraft's tail hook, looked up once (again every 5 s while there is none), not scanned out of every part four times a second
         float hookNext;
@@ -967,7 +1047,11 @@ namespace NukeOps.NX
                 string stWord = bestRank == 3 ? "GUIDE" : bestRank == 2 ? "TRK" : bestRank == 1 ? "SRCH" : "MEM";
                 string rc = bestRank >= 2 ? "red" : bestRank == 1 ? "amber" : "grey";
                 Txt("st.rwr.name", bestName, rc);
+#if NXF_ARGUS
+                Txt("st.rwr.brg", float.IsNaN(bestBrg) ? "---" : B3(Mathf.RoundToInt(bestBrg)), rc);
+#else
                 Txt("st.rwr.brg", B3(Mathf.RoundToInt(bestBrg)), rc);
+#endif
                 Txt("st.rwr.st", stWord, rc);
             }
             else
@@ -993,34 +1077,82 @@ namespace NukeOps.NX
             }
             if (mslAlertOn || lockAlertRed) { alertFlash = -1; UpdateAlertFlash(); }
 
-            // countermeasures: flare count + IR % (JAM removed)
+            // countermeasures (FLARE count or JAM capacitor bar) + animated adaptive IR & RCS gauges
+            BindStripGaugeRefs();
             int flares = -1;
-            if (cmStations != null && ac.countermeasureManager != null && cmStations.GetValue(ac.countermeasureManager) is System.Collections.IList cml)
+            bool isJam = false;
+            var cmMgr = ac.countermeasureManager;
+            if (cmStations != null && cmMgr != null && cmStations.GetValue(cmMgr) is System.Collections.IList cml)
+            {
+                int activeIdx = (int?)cmMgr.activeIndex ?? -1;
                 for (int i = 0; i < cml.Count; i++)
                 {
                     var s = cml[i];
                     if (s == null) continue;
-                    if (cmDisplay == null) { var tp = s.GetType(); cmDisplay = tp.GetField("displayName"); cmAmmo = tp.GetField("ammo"); }
+                    if (cmDisplay == null) { var tp = s.GetType(); cmDisplay = tp.GetField("displayName"); cmAmmo = tp.GetField("ammo"); cmEjectors = tp.GetField("countermeasures", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public); }
                     var dn = cmDisplay != null ? cmDisplay.GetValue(s) as string : null; var am = cmAmmo != null ? cmAmmo.GetValue(s) : null;
                     if (dn != null && dn.IndexOf("flare", StringComparison.OrdinalIgnoreCase) >= 0 && am is int a) flares = Mathf.Max(flares, 0) + a;
+                    if (i == activeIdx)
+                    {
+                        if (cmEjectors != null && cmEjectors.GetValue(s) is System.Collections.IList ej)
+                            for (int j = 0; j < ej.Count; j++) if (ej[j] is RadarJammer) { isJam = true; break; }
+                        if (!isJam && dn != null && dn.IndexOf("jam", StringComparison.OrdinalIgnoreCase) >= 0) isJam = true;
+                    }
                 }
-            Txt("cm.flare", flares >= 0 ? N(flares) : "-", "white");
+            }
+            jamSelected = isJam;
+            if (cmMgr?.GetActiveCountermeasure() is EchoStation tow)
+            {
+                Show("cm.flare", true);
+                Show("cm.cap.bar", false); Show("cm.cap.lvl", false); Show("cm.cap.pct", false);
+                string tint = tow.Out ? "cyan" : tow.ammo==0 ? "red" : "white";
+                Txt("cm.mode", tow.Captured ? "CAP" : tow.Out ? "OUT" : "TOW", tint);
+                Txt("cm.flare", tow.Count, tint);
+                if (cmCaretIm != null) cmCaretIm.color=P[tint];
+            }
+            else if (!jamSelected)
+            {
+                Show("cm.flare", true);
+                Show("cm.cap.bar", false); Show("cm.cap.lvl", false); Show("cm.cap.pct", false);
+                string flCol = flares == 0 ? "red" : (flares > 0 && flares <= 15) ? "amber" : "white";
+                Txt("cm.mode", "FLARE", "dim");
+                if (cmCaretIm != null) cmCaretIm.color = P[flares == 0 ? "red" : (flares > 0 && flares <= 15) ? "amber" : "mid"];
+                Txt("cm.flare", flares >= 0 ? N(flares) : "-", flCol);
+            }
+            else
+            {
+                Show("cm.flare", false);
+                Show("cm.cap.bar", true); Show("cm.cap.lvl", true); Show("cm.cap.pct", true);
+                var ps = ac.GetPowerSupply();
+                float cap = ps != null ? Mathf.Clamp01(ps.GetCharge()) : 0f;
+                bool jamming = ac.countermeasureTrigger && cap > 0.01f;
+                capTgt = cap;
+                capCol = cap < 0.20f ? "red" : jamming ? "cyan" : cap < 0.50f ? "amber" : "green";
+                Txt("cm.mode", "JAM", jamming ? "cyan" : "mid");
+                if (cmCaretIm != null) cmCaretIm.color = P[jamming ? "cyan" : "green"];
+                Txt("cm.cap.pct", Pct(Mathf.RoundToInt(cap * 100f)), capCol == "green" ? "white" : capCol);
+            }
             var ir = ac.GetIRSource();
-            Txt("cm.ir", ir != null ? Pct(Mathf.RoundToInt(Mathf.Clamp(ir.intensity, 0f, 12f) / 12f * 100f)) : "", "white");
+            float irFrac = ir != null ? Mathf.Clamp01(ir.intensity / 12f) : 0f;
+            irTgt = irFrac;
+            irCol = irFrac >= 0.70f ? "red" : irFrac >= 0.35f ? "amber" : "green";
+            Txt("cm.ir", ir != null ? Pct(Mathf.RoundToInt(irFrac * 100f)) : "", irCol == "green" ? "white" : irCol);
+            float rcs = ac.RCS;
+            float cleanRcs = ac.definition != null && ac.definition.radarSize > 0f ? ac.definition.radarSize : rcs;
+            float rf = cleanRcs > 0f && rcs > 0f ? Mathf.Pow(rcs / cleanRcs, 0.25f) : 1f;
+            rcsTgt = Mathf.Clamp01(0.15f + Mathf.Max(0f, rf - 1f) * 0.85f);
+            rcsCol = rf >= 1.35f ? "red" : rf >= 1.08f ? "amber" : "green";
+            Txt("cm.rcs", "x" + Mathf.Clamp(rf, 0f, 9.9f).ToString("0.0"), rcsCol == "green" ? "white" : rcsCol);
+            if (!stripGaugesInit)
+            {
+                irDisp = irTgt; rcsDisp = rcsTgt; capDisp = capTgt;
+                stripGaugesInit = true;
+                AnimateStripGauges();
+            }
 
-            // caution / warning: the highest active (engine failed > fuel crit > engine damaged > fuel low > bay inhibit)
-            string kind = null, l1 = "", l2 = "";
-            for (int i = 0; i < engines.Count && kind == null; i++) if (engFailed[i]) { kind = "WARNING"; l1 = i == 0 ? "ENG L" : "ENG R"; l2 = "FAILED"; }
-            if (kind == null && fuelState == "fail") { kind = "WARNING"; l1 = "FUEL"; l2 = "CRIT"; }
-            for (int i = 0; i < engines.Count && kind == null; i++) if (engDamaged[i]) { kind = "CAUTION"; l1 = i == 0 ? "ENG L" : "ENG R"; l2 = "DAMAGED"; }
-            if (kind == null && fuelState == "caution") { kind = "CAUTION"; l1 = "FUEL"; l2 = "LOW"; }
             bool bayInh = BayInterlock.CautionFor(ac);
-            if (kind == null && bayInh) { kind = "CAUTION"; l1 = "BAY INH"; l2 = "GEAR"; }
-            string cc = kind == "WARNING" ? "red" : "amber";
-            RectCol("cw.panel", kind == null ? "panel" : kind == "WARNING" ? "redfill" : "ambfill", kind == null ? "pbord" : cc);
-            Show("cw.tab", kind != null); Show("cw.title", kind != null);
-            if (kind != null) { RectCol("cw.tab", null, cc); Txt("cw.title", kind, "tabtxt"); }
-            Txt("cw.l1", l1, cc); Txt("cw.l2", l2, cc);
+            var psCw = ac.GetPowerSupply();
+            UpdateCautionPanel(flares, bayInh, psCw != null ? Mathf.Clamp01(psCw.GetCharge()) : 1f, psCw != null);
 
             // lamps (2x2 roomy chips)
             var st = ac.weaponManager != null ? ac.weaponManager.currentWeaponStation : null;
@@ -1030,6 +1162,9 @@ namespace NukeOps.NX
             string gearTxt = gs == LandingGear.GearState.LockedExtended ? "DN" : gs == LandingGear.GearState.LockedRetracted ? "UP" : "MOVE";
             Txt("lamp.gear", gearTxt, gs == LandingGear.GearState.LockedExtended ? "white" : "mid");
             bool anyOpen = HardpointDoorsOpen("FB") || HardpointDoorsOpen("RB") || HardpointDoorsOpen("WB") || HardpointDoorsOpen("HW") || HardpointDoorsOpen("HL");
+#if NXF_ARGUS
+            if (argus != null) argus.ReportBays(anyOpen);
+#endif
             Txt("lamp.bays", anyOpen ? "OPEN" : "CLSD", anyOpen ? "white" : "mid");
             if (hook == null && Time.unscaledTime >= hookNext)
             {
@@ -1060,6 +1195,127 @@ namespace NukeOps.NX
             Txt(id, label, tc);
         }
 
+        struct CwAlert { public int sev; public string lab, val, sub, col; }   // sev: 3=WARNING(red), 2=CAUTION(amber), 1=ADVISORY(cyan/green)
+        readonly List<CwAlert> cwAlerts = new List<CwAlert>(12);
+        float cwCycleNext;
+        int cwCycleIdx;
+
+        void UpdateCautionPanel(int flares, bool bayInh, float capCharge, bool hasPower)
+        {
+            cwAlerts.Clear();
+            int fuelPct = Mathf.RoundToInt(Mathf.Clamp01(fuelRatio) * 100f);
+            // 1. WARNINGS (sev = 3, red)
+            for (int i = 0; i < engines.Count; i++)
+                if (engFailed[i])
+                    cwAlerts.Add(new CwAlert { sev = 3, lab = i == 0 ? "ENG L" : "ENG R", val = "FAILED", sub = "SINGLE ENG ASYM THR", col = "red" });
+            if (fuelState == "fail")
+                cwAlerts.Add(new CwAlert { sev = 3, lab = "FUEL", val = "CRIT " + Pct(fuelPct), sub = "RTB IMMEDIATELY", col = "red" });
+#if NXF_ARGUS
+            if (fcs == null) fcs = ac.GetComponent<FcsShaper>();
+            if (fcs != null && fcs.failed)
+                cwAlerts.Add(new CwAlert { sev = 3, lab = "FCS", val = "OFF", sub = "MANUAL CONTROL", col = "red" });
+#endif
+            // Critical structural damage (skip engine groups already covered by engFailed/engDamaged)
+            for (int i = 0; i < faultList.Count; i++)
+            {
+                var (g, hp, det) = faultList[i];
+                if (g == 1 || g == 2) continue;
+                if (det || hp < 40f)
+                    cwAlerts.Add(new CwAlert { sev = 3, lab = DmgGroupLabel[g], val = det ? "LOST" : Pct(Mathf.RoundToInt(hp)), sub = "CHECK DAMAGE PAGE", col = "red" });
+            }
+            // 2. CAUTIONS (sev = 2, amber)
+            for (int i = 0; i < engines.Count; i++)
+                if (engDamaged[i] && !engFailed[i])
+                    cwAlerts.Add(new CwAlert { sev = 2, lab = i == 0 ? "ENG L" : "ENG R", val = "DAMAGED", sub = "CHECK ENGINE PAGE", col = "amber" });
+            if (fuelState == "caution")
+                cwAlerts.Add(new CwAlert { sev = 2, lab = "FUEL", val = "LOW " + Pct(fuelPct), sub = "REDUCE THROTTLE", col = "amber" });
+#if NXF_ARGUS
+            if (fcs != null && !fcs.failed && fcs.Handling != null && (fcs.Handling.Law == "DEGD" || fcs.Handling.Law == "DIRECT"))
+            {
+                string limSub = "G " + fcs.Handling.MaxG.ToString("0.0") + " AOA " + Mathf.RoundToInt(fcs.Handling.MaxAlpha) + "°";
+                cwAlerts.Add(new CwAlert { sev = 2, lab = "FCS", val = fcs.Handling.Law == "DEGD" ? "DEGRADED" : "DIRECT", sub = limSub, col = "amber" });
+            }
+#endif
+            if (bayInh)
+                cwAlerts.Add(new CwAlert { sev = 2, lab = "BAY INH", val = "GEAR", sub = "RETRACT GEAR", col = "amber" });
+            for (int i = 0; i < faultList.Count; i++)
+            {
+                var (g, hp, det) = faultList[i];
+                if (g == 1 || g == 2) continue;
+                if (!det && hp >= 40f && hp < 95f)
+                    cwAlerts.Add(new CwAlert { sev = 2, lab = DmgGroupLabel[g], val = Pct(Mathf.RoundToInt(hp)), sub = "CHECK DAMAGE PAGE", col = "amber" });
+            }
+            if (flares == 0)
+                cwAlerts.Add(new CwAlert { sev = 2, lab = "FLARES", val = "EMPTY", sub = "USE JAM / EVADE", col = "amber" });
+            else if (flares > 0 && flares <= 10)
+                cwAlerts.Add(new CwAlert { sev = 2, lab = "FLARES", val = "LOW " + N(flares), sub = "CONSERVE DECOYS", col = "amber" });
+            if (hasPower && capCharge < 0.25f)
+                cwAlerts.Add(new CwAlert { sev = 2, lab = "CAP", val = "LOW " + Pct(Mathf.RoundToInt(capCharge * 100f)), sub = "POWER RECHARGING", col = "amber" });
+            // 3. ADVISORIES (sev = 1, cyan / green)
+            if (HadesDefence.ByAircraft.TryGetValue(ac, out var hd) && hd != null && hd.Engaging)
+                cwAlerts.Add(new CwAlert { sev = 1, lab = "HADES", val = "ENGAGE", sub = "CAP " + Pct(Mathf.RoundToInt(capCharge * 100f)), col = "cyan" });
+#if NXF_ARGUS
+            stripRtb = argus != null && argus.State.RtbActive;
+            if (stripRtb)
+            {
+                bool homeOnly = argus.State.RtbReason == "HOME" && !argus.State.PulseFuelPanel;
+                int hdg = Mathf.RoundToInt(Mathf.Repeat(argus.State.RtbHeadingDeg, 360f));
+                int km = Mathf.RoundToInt(argus.State.RtbDistanceM * 0.001f);
+                string rtbVal = B3(hdg) + "/" + N(km) + "K";
+                string rtbSub = argus.State.PulseFuelPanel ? "BINGO FUEL RTB" : homeOnly ? "HDG " + B3(hdg) + " " + N(km) + " KM" : "DAMAGE RTB";
+                cwAlerts.Add(new CwAlert { sev = 1, lab = "RTB", val = rtbVal, sub = rtbSub, col = homeOnly ? "green" : "amber" });
+            }
+#endif
+            int count = cwAlerts.Count;
+            if (count == 0)
+            {
+                cwCycleIdx = 0;
+                RectCol("cw.panel", "panel", "pbord");
+                Show("cw.tab", true); Show("cw.title", true);
+                RectCol("cw.tab", null, "pbord"); Txt("cw.title", "STATUS", "tabtxt");
+                Txt("cw.cnt", "NOMINAL", "mid");
+                Txt("cw.ok", "ALL SYSTEMS NOMINAL", "mid");
+                Show("cw.t1", false); Show("cw.t2", false);
+                Txt("cw.l1", ""); Txt("cw.v1", ""); Txt("cw.l2", ""); Txt("cw.v2", ""); Txt("cw.sub", "");
+                return;
+            }
+            var top = cwAlerts[0];
+            string kind = top.sev == 3 ? "WARNING" : top.sev == 2 ? "CAUTION" : top.col == "green" ? "NAV" : "ARGUS";
+            string cc = top.sev == 3 ? "red" : top.sev == 2 ? "amber" : top.col;
+            string bgFill = top.sev == 3 ? "redfill" : top.sev == 2 ? "ambfill" : "selfill";
+            RectCol("cw.panel", bgFill, cc);
+            Show("cw.tab", true); Show("cw.title", true);
+            RectCol("cw.tab", null, cc); Txt("cw.title", kind, "tabtxt");
+            Txt("cw.ok", "");
+            Show("cw.t1", true); RectCol("cw.t1", top.col, null);
+            Txt("cw.l1", top.lab, top.col);
+            Txt("cw.v1", top.val, top.sev == 3 ? "white" : top.col);
+            if (count == 1)
+            {
+                cwCycleIdx = 0;
+                Txt("cw.cnt", "1 ACT", cc);
+                Show("cw.t2", false);
+                Txt("cw.l2", ""); Txt("cw.v2", "");
+                Txt("cw.sub", top.sub, "dim");
+            }
+            else
+            {
+                if (count > 2 && Time.unscaledTime >= cwCycleNext)
+                {
+                    cwCycleNext = Time.unscaledTime + 2.5f;
+                    cwCycleIdx = (cwCycleIdx + 1) % (count - 1);
+                }
+                else if (count <= 2) cwCycleIdx = 0;
+                int idx2 = 1 + (cwCycleIdx % (count - 1));
+                var sec = cwAlerts[idx2];
+                Txt("cw.cnt", count > 2 ? N(idx2 + 1) + "/" + N(count) : N(count) + " ACT", cc);
+                Show("cw.t2", true); RectCol("cw.t2", sec.col, null);
+                Txt("cw.l2", sec.lab, sec.col);
+                Txt("cw.v2", sec.val, sec.sev == 3 ? "white" : sec.col);
+                Txt("cw.sub", "");
+            }
+        }
+
         static readonly Predicate<(float time, float bearing, bool tracking, bool guide, string name)> staleWarning = StaleWarning;
         static bool StaleWarning((float time, float bearing, bool tracking, bool guide, string name) r) => Time.unscaledTime - r.time > 30f;
 
@@ -1087,15 +1343,141 @@ namespace NukeOps.NX
             return (lab, "CHG " + Mathf.RoundToInt(charge * 100f) + "%", charge >= 0.35f ? "caution" : "fail");
         }
 
-        // ------------------------------------------------------------------------------------------------ pane D: systems tiles, 11-zone structural damage
-        readonly List<(string lab, string val, string st)> tileList = new List<(string, string, string)>();
+        // ------------------------------------------------------------------------------------------------ pane D: structural damage
+        // Uplift 2026-12-13 (hs_layout.py pane_d): state chip; airframe dark where sound, hurt parts lit with a rim; a row per hurt major component; the G and
+        // angle-of-attack limits and control law ARGUS computes from that damage; the way home when ARGUS says return; the Hades charge.
+        Sprite[] sprFull, sprHollow;
+        float[] kindH;
+        readonly Vector2[] numAt = new Vector2[StKey.Length], dotAt = new Vector2[StKey.Length];
+        readonly float[] iconMid = new float[StKey.Length];                       // each station picture's centre line (top-left pivot)
+        readonly List<RectTransform> art = new List<RectTransform>();             // every sprite of the damage picture: one rectangle
+        Vector2 artPos, artSize;
+        int artGrown = -1;
+        const float ArtMidX = 832f, ArtTopY = 18f, ArtGrow = 1.25f;              // nothing hurt: no rows under it, so the picture is drawn larger
+        static readonly string[] gText = new string[200], degText = new string[91];
+        int rtbKey = -1;
+        string rtbText = "";
+#if NXF_ARGUS
+        FcsShaper fcs;
+#endif
+
+        // what the two pages move or swap, found once
+        void CacheUplift()
+        {
+            Sprite Of(string id) => IM.TryGetValue(id, out var im) ? im.sprite : null;
+            sprDisc = Of("tpl.disc"); sprRing = Of("tpl.ring");
+            sprFull = new Sprite[Kinds.Length]; sprHollow = new Sprite[Kinds.Length]; kindH = new float[Kinds.Length];
+            for (int k = 0; k < Kinds.Length; k++)
+            {
+                sprFull[k] = Of("tpl.wk_" + Kinds[k]); sprHollow[k] = Of("tpl.wk_" + Kinds[k] + "_o");
+                kindH[k] = T.TryGetValue("tpl.wk_" + Kinds[k], out var t) ? ((RectTransform)t).sizeDelta.y : 40f;
+            }
+            for (int i = 0; i < StKey.Length; i++)
+            {
+                if (T.TryGetValue(WNum[i], out var n)) numAt[i] = ((RectTransform)n).anchoredPosition;
+                if (T.TryGetValue(WIcon[i], out var w)) { var r = (RectTransform)w; iconMid[i] = r.anchoredPosition.x + r.sizeDelta.x * 0.5f; }
+                if (T.TryGetValue(FvId[i], out var d)) { var r = (RectTransform)d; dotAt[i] = new Vector2(r.anchoredPosition.x + r.sizeDelta.x * 0.5f, -r.anchoredPosition.y + r.sizeDelta.y * 0.5f); }
+            }
+            art.Clear();
+            void Art(string id) { if (T.TryGetValue(id, out var t)) art.Add((RectTransform)t); }
+            Art("dm.edge");
+            for (int z = 0; z < DmgZones.Length; z++) { Art(DmgZoneImg[z]); Art(DmRim[z]); }
+            if (art.Count > 0) { artPos = art[0].anchoredPosition; artSize = art[0].sizeDelta; }
+            artGrown = -1;
+        }
+
+        void Picture(bool sound)
+        {
+            int want = sound ? 1 : 0;
+            if (artGrown == want) return;
+            artGrown = want;
+            float g = sound ? ArtGrow : 1f;
+            for (int i = 0; i < art.Count; i++)
+            {
+                art[i].anchoredPosition = new Vector2(ArtMidX + (artPos.x - ArtMidX) * g, -(ArtTopY + (-artPos.y - ArtTopY) * g));
+                art[i].sizeDelta = artSize * g;
+            }
+        }
+
+        // a framed box's frame and fill, or a plain bar's fill, resized
+        void BoxSize(string id, float w, float h)
+        {
+            if (!T.TryGetValue(id, out var t)) return;
+            if (t.Find("b") is RectTransform b) { b.sizeDelta = new Vector2(w, h); if (t.Find("f") is RectTransform f) f.sizeDelta = new Vector2(w - 2f, h - 2f); }
+            else if (t.Find("f") is RectTransform bar) bar.sizeDelta = new Vector2(w, h);
+        }
+
+        // the G and angle-of-attack cells: amber while the damage holds that limit down
+        void Limit(string g, bool gLow, string a, bool aLow)
+        {
+            Txt("dm.lim.g", g, gLow ? "amber" : "white");
+            RectCol("dm.lim.g.box", gLow ? "ambfill" : "panel", gLow ? "amber" : "pbord");
+            Txt("dm.lim.a", a, aLow ? "amber" : "white");
+            RectCol("dm.lim.a.box", aLow ? "ambfill" : "panel", aLow ? "amber" : "pbord");
+        }
+
+        void Limits()
+        {
+#if NXF_ARGUS
+            if (fcs == null) fcs = ac.GetComponent<FcsShaper>();
+            var law = fcs != null && !fcs.failed ? fcs.Handling : null;
+            if (law != null && law.MaxG > 0f)
+            {
+                int g = Mathf.Clamp(Mathf.RoundToInt(law.MaxG * 10f), 0, gText.Length - 1), deg = Mathf.Clamp(Mathf.RoundToInt(law.MaxAlpha), 0, degText.Length - 1);
+                Limit(gText[g] ?? (gText[g] = (g / 10f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)), law.GCapacity < 0.99f,
+                    degText[deg] ?? (degText[deg] = deg + "\u00b0"), law.AlphaCapacity < 0.99f);
+                Txt("dm.lim.f", law.Law, law.Law == "DIRECT" ? "red" : law.Law == "DEGD" ? "amber" : "white");
+                return;
+            }
+#endif
+            Limit("--", false, "--", false); Txt("dm.lim.f", "--", "dim");
+        }
+
+        void Home()
+        {
+            bool on = false;
+            string text = "";
+#if NXF_ARGUS
+            if (argus != null)
+            {
+                var a = argus.State;
+                on = a.RtbActive;
+                if (on && !a.HasDestination) text = "RTB";
+                else if (on)
+                {
+                    int hdg = ArgusRules.Degrees(a.RtbHeadingDeg), km = ArgusRules.Km(a.RtbDistanceM), key = hdg + km * 1000;
+                    if (key != rtbKey) { rtbKey = key; rtbText = "RTB " + hdg.ToString("000") + " / " + km + " KM"; }
+                    text = rtbText;
+                }
+            }
+#endif
+            Show("dm.rtb.box", on);
+            Txt("dm.rtb", text);
+        }
+
+        void Hades()
+        {
+            var lz = LaserTile();
+            bool on = lz.HasValue;
+            Show("dm.had.box", on); Show("dm.had.bar", on); Show("dm.had.lvl", on);
+            if (!on) { Txt("dm.had.lab", ""); Txt("dm.had.val", ""); return; }
+            var (lab, val, state) = lz.Value;
+            string col = state == "caution" ? "amber" : state == "fail" ? "red" : "green";
+            RectCol("dm.had.box", state == "caution" ? "ambfill" : state == "fail" ? "redfill" : "selfill", col);
+            Txt("dm.had.lab", lab, "dim");
+            Txt("dm.had.val", val, col);
+            var ps = ac.GetPowerSupply();
+            BoxSize("dm.had.lvl", 23f * Mathf.Clamp01(ps != null ? ps.GetCharge() : 0f), 3f);
+            RectCol("dm.had.lvl", col, null);
+        }
+
         readonly List<(UnitPart part, int zone)> partZones = new List<(UnitPart, int)>();
         readonly float[] zoneHp = new float[DmgZones.Length];
         readonly bool[] zoneDet = new bool[DmgZones.Length];
         readonly List<(int zone, float hp, bool det)> faultList = new List<(int, float, bool)>();
         int cachedPartsCount = -1;
 
-        static int ZoneOfPart(string name)
+        internal static int ZoneOfPart(string name)
         {
             // exact part name (NX_Wing_Mid_L -> Wing_Mid_L); gear parts -> GEAR; the root / anything unnamed -> the centre fuselage (as before)
             if (string.IsNullOrEmpty(name)) return -1;
@@ -1110,29 +1492,6 @@ namespace NukeOps.NX
 
         void UpdateSystems()
         {
-            // declutter 2026-11-29: ENG and FUEL left this row (the right-cheek warning screen is their one place) and the SYSTEMS box is gone (director: "You
-            // can proceed"); the row at the bottom of the DAMAGE pane shows only a fitted laser, and nothing (all tiles hidden) without one.
-            var tiles = tileList; tiles.Clear();
-            var lz = LaserTile();
-            if (lz.HasValue) { tiles.Insert(0, lz.Value); while (tiles.Count > 3) tiles.RemoveAt(2); }
-            if (T.TryGetValue("tiles", out var tn))
-            {
-                var rt = (RectTransform)tn; float w = rt.sizeDelta.x, h = rt.sizeDelta.y;
-                int n = tiles.Count; float tw = n > 0 ? Mathf.Floor((w - (n - 1)) / n) : w;
-                for (int i = 0; i < 3; i++)
-                {
-                    var tile = tn.Find(TileId[i]); if (tile == null) continue;
-                    tile.gameObject.SetActive(i < n);
-                    if (i >= n) continue;
-                    var (lab, val, st) = tiles[i];
-                    Place(tile, i * (tw + 1f), 0f, tw, h);
-                    string col = st == "caution" ? "amber" : st == "fail" ? "red" : "mid", lc = st == "ok" ? "dim" : col;
-                    var b = (RectTransform)tile.Find("b"); b.sizeDelta = new Vector2(tw, h); b.GetComponent<Image>().color = P[st == "ok" ? "pbord" : col];
-                    var f = (RectTransform)tile.Find("f"); f.sizeDelta = new Vector2(tw - 2f, h - 2f); f.GetComponent<Image>().color = P[st == "ok" ? "bg" : st == "caution" ? "ambfill" : "redfill"];
-                    var l = tile.Find("lab").GetComponent<Text>(); HuntsmenTextFit.Apply(l, "tile.lab", lab, tw - 4f); l.color = P[lc]; ((RectTransform)l.transform).anchoredPosition = new Vector2(tw / 2f, -1f);
-                    var v = tile.Find("val").GetComponent<Text>(); HuntsmenTextFit.Apply(v, "tile.val", val, tw - 4f); v.color = P[col]; ((RectTransform)v.transform).anchoredPosition = new Vector2(tw / 2f, -(h - 1f));
-                }
-            }
             // per-part structural damage from ac.partLookup + engine states
             if (ac.partLookup != null && ac.partLookup.Count != cachedPartsCount)
             {
@@ -1160,13 +1519,31 @@ namespace NukeOps.NX
                 if (engFailed[i]) { zoneHp[z] = 0f; zoneDet[z] = true; }
                 else if (engDamaged[i] && zoneHp[z] > 65f) zoneHp[z] = 65f;
             }
+#if NXF_ARGUS
+            if (argus != null)
+            {
+                uint lost = 0;
+                DamageSide wing = DamageSide.None;
+                DamageSide engine = (engFailed[0] ? DamageSide.Left : 0) | (engFailed[1] ? DamageSide.Right : 0);
+                for (int z = 0; z < DmgZones.Length; z++)
+                {
+                    // Engine failure also marks the zone detached for the diagram.
+                    if (zoneDet[z] && !(z == ZEngL && engFailed[0]) && !(z == ZEngR && engFailed[1]))
+                        lost |= 1u << z;
+                    if (zoneHp[z] < 40f && DmgZones[z].StartsWith("Wing_", StringComparison.Ordinal))
+                        wing |= DmgZones[z].EndsWith("_L", StringComparison.Ordinal) ? DamageSide.Left : DamageSide.Right;
+                }
+                argus.ReportDamage(lost, engine, wing, LossLabels);
+            }
+#endif
             for (int z = 0; z < DmgZones.Length; z++)
             {
                 bool gone = zoneDet[z];
                 bool crit = gone || zoneHp[z] < 40f;
                 bool dmg = !crit && zoneHp[z] < 95f;
-                string col = gone ? "redfill" : crit ? "red" : dmg ? "amber" : "mid";       // a part that is gone shows dark red
-                if (IM.TryGetValue(DmgZoneImg[z], out var zim)) zim.color = P[col];
+                if (IM.TryGetValue(DmgZoneImg[z], out var zim)) zim.color = P[gone ? "redfill" : crit ? "red" : dmg ? "amber" : "grid"];       // a part that is gone shows dark red
+                Show(DmRim[z], crit || dmg);
+                if ((crit || dmg) && IM.TryGetValue(DmRim[z], out var rim)) rim.color = P[crit ? "red" : "amber"];
             }
             faultList.Clear();
             for (int g = 0; g < DmgGroups.Length; g++)
@@ -1182,26 +1559,44 @@ namespace NukeOps.NX
                 while (j >= 0 && (it.hp < faultList[j].hp)) { faultList[j + 1] = faultList[j]; j--; }
                 faultList[j + 1] = it;
             }
-            Show("dm.none", faultList.Count == 0);
+            bool sound = faultList.Count == 0, critical = false;
+            Picture(sound);
+            Txt("dm.none", sound ? "ALL NOMINAL" : "", "green");
             for (int k = 0; k < 3; k++)
             {
-                if (k < faultList.Count)
-                {
-                    var (g, hp, det) = faultList[k];
-                    int ei = g == 1 ? 0 : g == 2 ? 1 : -1;                                       // engine groups carry the engine's own state
-                    bool eFail = ei >= 0 && ei < engines.Count && engFailed[ei], eDmg = ei >= 0 && ei < engines.Count && engDamaged[ei];
-                    float worst = 100f; bool partLost = false;
-                    foreach (int z in DmgGroups[g]) { if (z < 0) continue; if (zoneHp[z] < worst) worst = zoneHp[z]; partLost |= zoneDet[z] && !((z == ZEngL || z == ZEngR) && eFail); }
-                    bool crit = eFail || det || worst < 40f;
-                    string st = eFail ? "FAIL" : partLost ? "PART LOST" : eDmg && worst >= 65f ? "DMG" : Pct(Mathf.RoundToInt(worst));
-                    Txt(DmS[k], DmgGroupLabel[g] + " " + st, crit ? "red" : "amber");
-                }
-                else Txt(DmS[k], "");
+                bool on = k < faultList.Count;
+                Show(DmRow[k], on); Show(DmTick[k], on); Show(DmBar[k], on);
+                if (!on) { Show(DmLvl[k], false); Txt(DmS[k], ""); Txt(DmV[k], ""); continue; }
+                var (g, hp, det) = faultList[k];
+                int ei = g == 1 ? 0 : g == 2 ? 1 : -1;                                       // engine groups carry the engine's own state
+                bool eFail = ei >= 0 && ei < engines.Count && engFailed[ei], eDmg = ei >= 0 && ei < engines.Count && engDamaged[ei];
+                float worst = 100f; bool partLost = false;
+                foreach (int z in DmgGroups[g]) { if (z < 0) continue; if (zoneHp[z] < worst) worst = zoneHp[z]; partLost |= zoneDet[z] && !((z == ZEngL || z == ZEngR) && eFail); }
+                bool crit = eFail || det || worst < 40f;
+                string col = crit ? "red" : "amber";
+                float level = eFail || partLost ? 0f : Mathf.Clamp01(worst / 100f);
+                Txt(DmS[k], DmgGroupLabel[g], "white");
+                Txt(DmV[k], eFail ? "FAIL" : partLost ? "LOST" : eDmg && worst >= 65f ? "DMG" : Pct(Mathf.RoundToInt(worst)), col);
+                RectCol(DmRow[k], crit ? "redfill" : "panel", null);
+                RectCol(DmTick[k], col, null);
+                Show(DmLvl[k], level > 0f);
+                BoxSize(DmLvl[k], 25f * level, 3f);
+                RectCol(DmLvl[k], col, null);
             }
+            for (int g = 0; g < faultList.Count; g++)
+            {
+                var (grp, hp, det) = faultList[g];
+                critical |= det || hp < 40f || (grp == 1 && engines.Count > 0 && engFailed[0]) || (grp == 2 && engines.Count > 1 && engFailed[1]);
+            }
+            string word = sound ? "NOMINAL" : critical ? "CRITICAL" : "DAMAGED", edge = sound ? "mid" : critical ? "red" : "amber";
+            Txt("dm.chip", word, edge);
+            RectCol("dm.chip.box", sound ? "selfill" : critical ? "redfill" : "ambfill", edge);
+            Limits();
+            Home();
+            Hades();
             // radar header: ON / OFF from the radar's own flag, OPTICAL when the aircraft has no radar
             Txt("rd.state", ac.radar != null ? (ac.radar.activated ? "ON" : "OFF") : "OPTICAL", ac.radar != null && !ac.radar.activated ? "grey" : "mid");
         }
 
-        sealed class Marker : MonoBehaviour { public float cx, cy; }
     }
 }

@@ -18,7 +18,7 @@ namespace NukeOps.NX
     // Control surfaces (r12e, the director: the elevon corner may clip visually "and not cause collosions"): a surface's hull belongs to its AeroPart and does not turn with the throw (the game
     // turns ControlSurface.visibleMesh, a child), but the part is a rigidbody of its own on a joint that gives under load, so it can still reach parts that are further away than ignoreWithin.
     // Every collider of a moving control surface (an AeroPart whose own ControlSurface turns something drawn, and any collider below the turned transforms) ignores every part collider of the same
-    // aircraft, whatever the distance, as long as both are attached to the same piece (CollideRules). A part that breaks off (UnitPart.onPartDetached: the game raises it on every peer, from the
+    // aircraft, whatever the distance, as long as both are attached to the same piece (CollideRules). A part that breaks off (UnitPart.OnDetach: the game raises it on every peer, from the
     // break RPC) collides again with the rest of the aircraft; surfaces that went with it keep ignoring the parts that went with them. Only colliders of AeroParts that are on the aircraft at Awake
     // are in the set: weapons, mounts, the pilot, the gear, the ground and other units are never in it. Nothing runs per frame: once at Awake, after SetComplexPhysics and when a part detaches.
     public sealed class ColliderGuard : MonoBehaviour
@@ -102,7 +102,7 @@ namespace NukeOps.NX
             {
                 var above = parts[i].transform.parent != null ? parts[i].transform.parent.GetComponentInParent<UnitPart>(true) : null;
                 parent[i] = above != null && index.TryGetValue(above, out int k) ? k : -1;
-                parts[i].onPartDetached += OnPartDetached;
+                parts[i].OnDetach += OnPartDetached;
             }
 
             var colList = new List<Collider>(); var ownerList = new List<int>(); var isMoving = new List<bool>();

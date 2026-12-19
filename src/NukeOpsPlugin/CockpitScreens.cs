@@ -53,7 +53,14 @@ namespace NukeOps.NX
         internal static void Attach(Component tacScreen, Component aircraft)
         {
             if (tacScreen == null || aircraft == null || !NxOwn.Is(aircraft)) return;
-            if (tacScreen.transform.Find("Canvas/NxHuntsmen") != null) { HuntsmenScreenLogic.Attach(tacScreen, aircraft); return; }   // Huntsmen (D19) canvas; the NX canvas has no such object
+            if (tacScreen.transform.Find("Canvas/NxHuntsmen") != null)
+            {
+                HuntsmenScreenLogic.Attach(tacScreen, aircraft);
+#if NXF_ARGUS
+                ArgusFlightDisplay.Attach(tacScreen, aircraft as Aircraft);
+#endif
+                return;
+            }
             var view = tacScreen.transform.Find("Canvas/NxFuelView");
             if (view == null) return;                                            // not the NX tac screen
             if (tacScreen.GetComponent<NxTacScreenLogic>() != null) return;
@@ -288,6 +295,8 @@ namespace NukeOps.NX
     {
         internal static void Apply(Harmony harmony)
         {
+#if NXF_ARGUS
+#endif
             var tac = AccessTools.TypeByName("TacScreen");
             var init = tac != null ? AccessTools.Method(tac, "Initialize") : null;
             if (init == null) { Plugin.Log.LogError("NX tac screen: TacScreen.Initialize not found; the fuel view and alert text stay static"); return; }

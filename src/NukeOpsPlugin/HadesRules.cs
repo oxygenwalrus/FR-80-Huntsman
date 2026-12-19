@@ -1,3 +1,5 @@
+using System;
+
 namespace NukeOps.NX
 {
     // Hades Missiles Defence (r12a, the director 2026-11-15): the pure rules, no Unity types, so tools/tests/test_hades_defence.py compiles this file alone with a small
@@ -15,6 +17,9 @@ namespace NukeOps.NX
     {
         public float distance, closing, offNose, azimuth, elevation;
         public bool lineOfSight;
+#if NXF_ARGUS
+        public bool softKill;      // flares or the jammer can beat it: the laser takes the others first
+#endif
     }
 
     // Why the rotary pod is (not) asked to turn out (hotfix pod_lockout, 2026-11-16; the director: "when I select it even with the gear up it is doing the weapon lock out").
@@ -67,6 +72,24 @@ namespace NukeOps.NX
         public static int LogState(PodWhy why) => why == PodWhy.RefusedGear ? 2 : WantsOut(why) ? 1 : 0;
     }
 
+    // Pulse mode (LaserPulse.cs, the director 2026-12-13): one heavy shot, then a recharge. Pure, so the tests compile it alone.
+    public static class PulseRules
+    {
+        public const int Held = 0, Running = 1, New = 2;
+
+        // one step of a commanded laser: inside a running burst, ready for a new pulse (`slack` seconds early where the aircraft is not simulated), or held
+        public static int Step(float now, float burstUntil, float readyAt, float slack) => now < burstUntil ? Running : now >= readyAt - slack ? New : Held;
+
+        // the trigger where the aircraft is simulated: a running burst, or recharged with a full pulse in the capacitor
+        public static bool TriggerAllowed(float now, float burstUntil, float readyAt, float chargeKJ, float energyKJ) => now < burstUntil || (now >= readyAt && chargeKJ >= energyKJ);
+
+        // the share of a pulse's pierce and blast that arrives: the laser's own range falloff, never more than all of it
+        public static float Share(float falloff) => System.Math.Max(0f, System.Math.Min(1f, falloff));
+
+        // the blast of a pulse at this distance from the muzzle: none closer than `clear` (it would reach the own aircraft)
+        public static float Blast(float blast, float share, float distance, float clear) => distance < clear ? 0f : blast * share;
+    }
+
     public static class HadesRules
     {
         public const float NotClosing = float.PositiveInfinity;
@@ -87,13 +110,77 @@ namespace NukeOps.NX
 
         public static float TimeToGo(float distance, float closing) => closing > 0.001f ? distance / closing : NotClosing;
 
+#if NXF_ARGUS
+        public const float SoftKillHandicap = 3f;
+#endif
+        static float Order(in HadesCandidate c)
+        {
+#if NXF_ARGUS
+            return TimeToGo(c.distance, c.closing) + (c.softKill ? SoftKillHandicap : 0f);
+#else
+            return TimeToGo(c.distance, c.closing);
+#endif
+        }
+
         // a is better than b: shorter time to go; two non-closing missiles: the nearer one
         static bool Better(in HadesCandidate a, in HadesCandidate b)
         {
-            float ta = TimeToGo(a.distance, a.closing), tb = TimeToGo(b.distance, b.closing);
+            float ta = Order(a), tb = Order(b);
             if (ta != tb) return ta < tb;
             return a.distance < b.distance;
         }
+
+#if NXF_ARGUS
+        // ---- Getting a missile into the laser's arc ----
+        internal const float RollStep = 2f, ArcMargin = 3f, TurnRate = 18f, KillSeconds = 2.5f;
+
+        static bool InArc(float x, float y, float z, in HadesLimits l, float margin)
+        {
+            double length = Math.Sqrt(x * x + y * y + z * z);
+            if (length <= 0) return false;
+            double off = Math.Acos(Math.Max(-1, Math.Min(1, z / length))) * 180 / Math.PI;
+            double az = Math.Atan2(x, z) * 180 / Math.PI;
+            double el = Math.Atan2(y, Math.Sqrt(x * x + z * z)) * 180 / Math.PI;
+            return off <= l.maxOffNose - margin && Math.Abs(az) <= l.maxYaw - margin && el <= l.maxUp - margin && el >= -l.maxDown + margin;
+        }
+
+        /// <summary>The smallest roll (+ right) that puts a missile at body-frame (x right, y up, z forward) inside the laser's
+        /// arc. False when no roll does it: a roll cannot change how far off the nose it is, so the answer is a turn.</summary>
+        internal static bool RollToBear(float x, float y, float z, in HadesLimits l, out float roll)
+        {
+            roll = 0f;
+            double side = Math.Sqrt(x * x + y * y), bearing = Math.Atan2(x, -y);      // from the belly, toward the right
+            for (float margin = ArcMargin; margin >= 0f; margin -= ArcMargin)
+                for (float step = 0f; step <= 180f; step += RollStep)
+                    for (int sign = -1; sign <= 1; sign += 2)
+                    {
+                        double a = bearing + sign * step * Math.PI / 180;                // a right roll adds to the bearing
+                        if (!InArc((float)(side * Math.Sin(a)), (float)(-side * Math.Cos(a)), z, l, margin)) continue;
+                        roll = sign * step;
+                        return true;
+                    }
+            return false;
+        }
+
+        /// <summary>No roll works: the side to turn to (+1 right, -1 left) so the laser can bear before the missile arrives, or 0
+        /// when there is no time for the turn and the kill.</summary>
+        internal static int TurnToBear(float x, float y, float z, in HadesLimits l, float timeToGo)
+        {
+            double length = Math.Sqrt(x * x + y * y + z * z);
+            if (length <= 0 || float.IsNaN(timeToGo)) return 0;
+            double off = Math.Acos(Math.Max(-1, Math.Min(1, z / length))) * 180 / Math.PI;
+            double excess = off - Math.Min(l.maxOffNose, l.maxYaw) + ArcMargin;
+            if (excess <= 0 || excess / TurnRate + KillSeconds > timeToGo) return 0;
+            return x < 0 ? -1 : 1;
+        }
+
+        // Swing the pod out before the missile is in range, so the swing time is not spent inside it (director 2026-12-16: make Hades
+        // more useful). No shot is allowed by this: range, arc, line of sight and charge still decide that.
+        public const float PreDeployRange = 1.6f, PreDeployOffNose = 25f;
+
+        public static bool PreDeploy(in HadesCandidate c, in HadesLimits l) =>
+            c.closing > 0f && c.distance <= l.maxRange * PreDeployRange && c.offNose <= l.maxOffNose + PreDeployOffNose;
+#endif
 
         // index of the missile to engage in c[0..n), or -1; current = the index of the missile engaged now (-1 = none)
         public static int Choose(HadesCandidate[] c, int n, int current, in HadesLimits l)
@@ -105,7 +192,7 @@ namespace NukeOps.NX
                 if (best < 0 || Better(c[i], c[best])) best = i;
             }
             if (best < 0 || current < 0 || current >= n || current == best || !InLimits(c[current], l)) return best;
-            float tc = TimeToGo(c[current].distance, c[current].closing), tb = TimeToGo(c[best].distance, c[best].closing);
+            float tc = Order(c[current]), tb = Order(c[best]);
             if (float.IsPositiveInfinity(tc)) return best;                              // the current one stopped closing: take the threat
             return tb < tc - l.switchMargin ? best : current;
         }

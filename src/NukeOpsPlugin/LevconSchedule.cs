@@ -44,22 +44,36 @@ namespace NukeOps.NX
             Plugin.Log.LogInfo($"LEVCON schedule on {aircraft.name}: {Gain} x AoA, 0..{MaxDeg} deg, {RateDegPerSec} deg/s");
         }
 
+#if NXF_ARGUS
+        FcsShaper shaper;
+#endif
         void FixedUpdate()
         {
             if (rb == null) return;
+            float rate = 1;
+#if NXF_ARGUS
+            if (shaper == null) shaper = GetComponent<FcsShaper>();
+            var law = shaper != null && !shaper.failed ? shaper.Handling : null;
+            rate = law?.Rate ?? 1;
+#endif
             var v = rb.velocity;
             var tr = rb.transform;
             float target = 0f;
             if (v.magnitude > MinSpeed)
             {   // AoA in the aircraft's symmetry plane; + when the velocity is below the nose
                 Alpha = Vector3.SignedAngle(tr.forward, Vector3.ProjectOnPlane(v, tr.right), tr.right);
-                target = Mathf.Clamp(Alpha * Gain, 0f, MaxDeg);
+                float authority = 1;
+#if NXF_ARGUS
+                authority += .18f * (law?.Slide ?? 0) * Mathf.InverseLerp(25, 45, Alpha);
+#endif
+                rate *= authority;
+                target = Mathf.Clamp(Alpha * Gain, 0f, MaxDeg * authority);
             }
             for (int i = 0; i < layers.Length; i++)
             {
                 // stop driving a LEVCON that has broken off (its part no longer under the aircraft)
                 if (layers[i] == null || parts[i] == null || !parts[i].IsChildOf(transform)) continue;
-                angle[i] = Mathf.MoveTowards(angle[i], target, RateDegPerSec * Time.fixedDeltaTime);
+                angle[i] = Mathf.MoveTowards(angle[i], target, RateDegPerSec * rate * Time.fixedDeltaTime);
                 layers[i].localRotation = rest[i] * Quaternion.Euler(angle[i], 0f, 0f);
             }
         }
