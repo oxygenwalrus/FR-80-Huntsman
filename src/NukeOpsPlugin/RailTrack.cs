@@ -33,7 +33,7 @@ namespace NukeOps.NX
         internal static readonly RailTrackFallback Fallback = new RailTrackFallback();
         static readonly Dictionary<Gun, RailTrackDriver> ByGun = new Dictionary<Gun, RailTrackDriver>();
 
-        internal static bool On => Plugin.RailTrackOn == null || Plugin.RailTrackOn.Value;
+        internal static bool On => Modes.Read(Plugin.RailTrackOn);
 
         internal static void Apply(Harmony harmony)
         {

@@ -106,7 +106,7 @@ namespace NukeOps.NX
         int snapshot=-1;
         float lastWindow,lastRelief,lastScene,lastCabin;
         int statics;
-        bool enabled,failed,worldFlip;
+        bool enabled,failed,upturned;
         float strength,opening,scale,night,grid,damage,width,lines;
         float outlinePx,unitIntensity,flirBoost,grainStrength,sweepProgress,clarityStrength;
         bool unitSilhouettes,threatOnly,defending,sphereMode;
@@ -135,7 +135,29 @@ namespace NukeOps.NX
         internal void Mfd(MeshRenderer renderer) => mfdParts.Add(renderer);
         internal void Shell(MeshRenderer renderer) => shell=renderer;
         internal void Liner(MeshRenderer renderer) => liners.Add(renderer);
-        internal void ResetParts() { protectedParts.Clear(); panels.Clear(); mfdParts.Clear(); liners.Clear(); shell=null; }
+        internal void ResetParts() { protectedParts.Clear(); panels.Clear(); mfdParts.Clear(); liners.Clear(); airframe.Clear(); shell=null; }
+        // The aircraft outside the cockpit: the clean feed already hides it, so the mask must cover it to see through it.
+        readonly List<(Renderer mesh, UnitPart part)> airframe=new List<(Renderer, UnitPart)>();
+        internal void Airframe(Renderer mesh, UnitPart part) => airframe.Add((mesh,part));
+        void PaintAirframe(CommandBuffer cmd)
+        {
+            if (airframe.Count==0) return;
+            // The cockpit camera stops a few metres out; the wing tips are further.
+            var view=cockpit.worldToCameraMatrix;
+            cmd.SetViewProjectionMatrices(view,Matrix4x4.Perspective(cockpit.fieldOfView,cockpit.aspect,.05f,200f));
+            foreach (var item in airframe)
+            {
+                var r=item.mesh;
+                if (r==null || r.forceRenderingOff || !r.enabled || !r.gameObject.activeInHierarchy || !r.isVisible) continue;
+                if (item.part!=null && item.part.IsDetached()) continue;
+                slots.Clear();
+                r.GetSharedMaterials(slots);
+                for (int i=0;i<slots.Count;i++)
+                    if (slots[i]!=null && slots[i].renderQueue<3000) cmd.DrawRenderer(r,include,i,1);
+            }
+            cmd.SetViewProjectionMatrices(view,cockpit.projectionMatrix);
+            cmd.ClearRenderTarget(true,false,Color.clear);     // its depth is not comparable with the cockpit's
+        }
         readonly System.Collections.Generic.List<MeshRenderer> liners=new System.Collections.Generic.List<MeshRenderer>();
         internal bool Available => !failed;
         readonly MaterialPropertyBlock feedProperties=new MaterialPropertyBlock();
@@ -365,7 +387,7 @@ namespace NukeOps.NX
             composite.SetVector("_Deck0",deck[0]); composite.SetVector("_Deck1",deck[1]);
             composite.SetVector("_Deck2",deck[2]); composite.SetVector("_Deck3",deck[3]);
             composite.SetVector("_Vision",new Vector4(night,strength,grid,1.25f));
-            composite.SetVector("_Landing",new Vector4(landing.x,landing.y,worldFlip?1:0,camera.aspect));
+            composite.SetVector("_Landing",new Vector4(landing.x,landing.y,upturned?1:0,camera.aspect));
             composite.SetVector("_Tone",new Vector4(landing.z,ArgusDasRules.Signal(damage),damage,Time.unscaledTime*2));
             composite.SetVector("_Aperture",sphereMode
                 ? new Vector4(10f,11f,opening,lines)
@@ -383,7 +405,7 @@ namespace NukeOps.NX
         void World(CommandBuffer cmd,RenderTextureDescriptor desc,RTHandle target,bool projectionFlip,RendererListHandle terrain,RendererListHandle bases,bool friendly)
         {
             if (desc.dimension!=TextureDimension.Tex2D) throw new NotSupportedException("array camera");
-            worldFlip=projectionFlip;
+            upturned=ArgusDasRules.Upturned(projectionFlip,SystemInfo.graphicsUVStartsAtTop);
             bool needThermal=paletteMode>=1 && paletteMode<=5;
             bool needOverlay=samCount>0 || plumeCount>0 || deckActive;
             bool needRelief=strength>0 || unitSilhouettes || sweepProgress>0 || needThermal || samCount>0 || (paletteMode==6 && clarityStrength>.01f);
@@ -436,7 +458,7 @@ namespace NukeOps.NX
                     Target(ref sceneCopy,desc.width,desc.height,0,desc.colorFormat,"DAS scene");
                     cmd.Blit(target,sceneCopy);
                     composite.SetTexture("_SceneColor",sceneCopy);
-                    float sceneFlip=(worldFlip!=SystemInfo.graphicsUVStartsAtTop) ? 1f : 0f;
+                    float sceneFlip=upturned ? 1f : 0f;
                     composite.SetVector("_Palette",new Vector4(paletteMode,sceneGrade,1f,sceneFlip));
                 }
                 cmd.SetRenderTarget(target);
@@ -461,13 +483,14 @@ namespace NukeOps.NX
         {
             if (snapshot!=Time.frameCount || shell==null || outside==null) return;
             // The optical feed always renders into a texture, even if the main view uses a backbuffer.
-            bool flip=projectionFlip!=SystemInfo.graphicsUVStartsAtTop;
+            bool flip=upturned=ArgusDasRules.Upturned(projectionFlip,SystemInfo.graphicsUVStartsAtTop);
             var format=RenderTextureFormat.ARGB32;
             float resolution=ArgusDasRules.Scale(desc.width,desc.height,1);
             Target(ref mask,Mathf.RoundToInt(desc.width*resolution),Mathf.RoundToInt(desc.height*resolution),24,format,"DAS D19 mask");
             cmd.SetRenderTarget(mask);
             cmd.ClearRenderTarget(true,true,Color.clear);
             if (!sphereMode) Clip(cmd,cockpit,mask.width,mask.height);
+            PaintAirframe(cmd);
             Paint(cmd,shell,include,int.MaxValue);
             foreach (var liner in liners) Paint(cmd,liner,include,int.MaxValue);
             foreach (var panel in panels) Paint(cmd,panel,include,int.MaxValue);
@@ -485,7 +508,7 @@ namespace NukeOps.NX
             Parameters(cockpit,flip);
             if (useGhost)
             {
-                float cabinFlip=(projectionFlip!=SystemInfo.graphicsUVStartsAtTop) ? 1f : 0f;
+                float cabinFlip=flip ? 1f : 0f;
                 composite.SetVector("_VisorOpt",new Vector4(clarityStrength,1f,cabinFlip,samCount));
             }
             composite.SetTexture("_Window",mask); composite.SetTexture("_Outside",outside);

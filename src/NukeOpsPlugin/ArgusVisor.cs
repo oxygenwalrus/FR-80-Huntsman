@@ -31,7 +31,7 @@ namespace NukeOps.NX
             tint = config.Bind(Section,"Night grade",1f,new ConfigDescription("White monochrome night vision. Use 1 for full desaturation.",new AcceptableValueRange<float>(0,1)));
             contour = config.Bind(Section,"Contour strength",.28f,new ConfigDescription("Terrain, coast and flight-level line intensity. Zero for clear aperture.",new AcceptableValueRange<float>(0,1)));
             lattice = config.Bind(Section,"Night terrain grid",.06f,new ConfigDescription("Fine white surface grid near the aircraft. Zero hides it.",new AcceptableValueRange<float>(0,1)));
-            unitSilhouettes = config.Bind(Section,"Unit silhouettes",false,"Highlight tracked units, buildings, TALOS isolated emitters, HADES targets and locks in 3D.");
+            unitSilhouettes = Modes.Shared(config.Bind(Section,"Unit silhouettes",false,"Highlight tracked units, buildings, TALOS isolated emitters, HADES targets and locks in 3D."), "outline");
             outlineWidth = config.Bind(Section,"Outline width",1.25f,new ConfigDescription("Silhouette and contour edge width in pixels.",new AcceptableValueRange<float>(.6f,3f)));
             flirHot = config.Bind(Section,"Night FLIR hot units",.38f,new ConfigDescription("White-hot thermal interior boost on tracked units in Night DAS.",new AcceptableValueRange<float>(0,1)));
             nightGrain = config.Bind(Section,"Night grain",.06f,new ConfigDescription("Subtle night-vision sensor grain in Night DAS. Zero disables it.",new AcceptableValueRange<float>(0,.5f)));
@@ -104,7 +104,7 @@ namespace NukeOps.NX
         }
         void Unbind()
         {
-            linerProbe.Bind(null);
+            linerProbe.Bind(null); linerProbe.ClearWings();
             das.Stop();
             opening = 0;
             if (!rendering) return;
@@ -140,6 +140,12 @@ namespace NukeOps.NX
                 {
                     if (!(renderer is MeshRenderer || renderer is SkinnedMeshRenderer) || !solidSet.Add(renderer)) continue;
                     solids.Add((renderer,renderer.GetComponentInParent<UnitPart>()));
+                    string name = renderer.name;
+                    bool inCabin = cockpit != null && (cockpit.cullingMask & (1 << renderer.gameObject.layer)) != 0;
+                    if (inCabin || name.StartsWith("NX_Cockpit_",StringComparison.Ordinal) || name.Contains("Glass") ||
+                        name.Contains("Canopy") || name.Contains("HUD")) continue;
+                    das.Airframe(renderer,renderer.GetComponentInParent<UnitPart>());
+                    if (name.StartsWith("NX_Wing_",StringComparison.Ordinal)) linerProbe.Wing(renderer);
                 }
                 foreach (var mesh in parent.GetComponentsInChildren<MeshRenderer>(true))
                 {
@@ -391,6 +397,7 @@ namespace NukeOps.NX
                 wheel[i].enabled = menu;
                 if (menu) wheel[i].color = (int)pending == i ? ArgusStyle.Caution : Ink;
             }
+            if (!Modes.SeeThrough || Modes.Vanilla) view = View.Off;
             if (view!=View.Off) resumeView=view;
             if (fcs == null) fcs = GetComponent<FcsShaper>();
             var law = fcs != null && !fcs.failed ? fcs.Handling : null;
@@ -420,7 +427,7 @@ namespace NukeOps.NX
                 if (SynthDeck && along.sqrMagnitude>100f)
                 {
                     var rightDir=Vector3.Cross(Vector3.up,along).normalized;
-                    float halfW=along.magnitude<450f ? 18f : 22f;
+                    float halfW=ArgusDasRules.DeckHalfWidth(bus.LandingWidth,along.magnitude);
                     var p0=main.WorldToViewportPoint(fix.position-rightDir*halfW);
                     var p1=main.WorldToViewportPoint(fix.position+rightDir*halfW);
                     var p2=main.WorldToViewportPoint(bus.LandingEnd.position+rightDir*halfW);
@@ -476,9 +483,9 @@ namespace NukeOps.NX
                 var gaze = transform.InverseTransformDirection(main.transform.forward);
                 float target = view == View.Off ? 0 : IsSphere ? 1f : (gpu.Value && das.Available
                     ? linerProbe.Opening(cockpit,gaze) : ArgusAperture.Opening(gaze));
-                opening = Mathf.MoveTowards(opening,target,Time.unscaledDeltaTime/transition.Value);
+                opening = Mathf.MoveTowards(opening,target,Time.unscaledDeltaTime/(transition.Value*2));   // twice as long as the setting: it popped
                 effectiveOpening = Mathf.Clamp01(opening*revealScale)*ArgusDasRules.Signal(damage);
-                bool silOn = !dropout && gpu.Value && unitSilhouettes.Value && view != View.Off;
+                bool silOn = !dropout && gpu.Value && Modes.Read(unitSilhouettes) && view != View.Off;
                 bool threatsOnly = view == View.Aperture;
                 das.SetTactical(samScratch,samCount,plumeScratch,plumeCount,deckScratch,hasDeck);
                 das.Frame(ac,main,cockpit,gpu.Value && synth ? contour.Value*detailLevel : 0,

@@ -19,16 +19,16 @@ namespace NukeOps.NX
 
         internal static void Bind(ConfigFile config)
         {
-            enabled = config.Bind(ArgusOptions.Main, "Automatic DIRCM", true,
-                "Single-player IR lock disruption using the dorsal and ventral heads while ARGUS is active. Independent of auto flares.");
+            enabled = Modes.Shared(config.Bind(ArgusOptions.Main, "Automatic DIRCM", true,
+                "IR lock disruption using the dorsal and ventral heads while ARGUS is active. Independent of auto flares. Online only if the host allows automation; the host runs it for players who joined."), "dircm");
             if (source == null || resistance == null || lose == null)
                 Plugin.Log.LogWarning("DIRCM unavailable: IR seeker API changed");
         }
 
         internal byte Ready(Aircraft ac)
         {
-            if (failed || enabled == null || !enabled.Value || !ArgusOptions.Enabled ||
-                GameManager.gameState == GameState.Multiplayer || !ac || ac.disabled ||
+            if (failed || enabled == null || !Modes.Read(enabled) || !ArgusOptions.Enabled ||
+                Modes.MpBlocked || !ac || ac.disabled ||
                 source == null || resistance == null || lose == null) return 0;
             if (owner != ac || (retries>0 && (!heads[0] || !heads[1] || !heads[2]) && Time.time>=retryAt))
             {

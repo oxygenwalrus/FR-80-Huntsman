@@ -41,12 +41,12 @@ namespace NukeOps.NX
             suppress = config.Bind(Crew, "Extra repetition suppression", true, "Keep repeated routine announcements quiet for longer.");
             pages = config.Bind(Crew, "Automatic recovery page", true, "Prepare the approach page near the selected field unless a manual page or camera is in use.");
             urgency = config.Bind(Crew, "Dynamic urgency", true, "Shorten routine dialogue under workload by dropping nonessential remarks. Voice stays unchanged.");
-            enabled = On(config, Main, "Enabled", "Master switch for A.R.G.U.S. and T.A.L.O.S. (visor, sounds, task wheel, cockpit advisories).");
+            enabled = Modes.Shared(On(config, Main, "Enabled", "Master switch for A.R.G.U.S. and T.A.L.O.S. (visor, sounds, task wheel, cockpit advisories)."), "argus");
             wheel = On(config, Main, "Task Wheel", "Tap the wheel key to accept, hold it for the task wheel.");
 
-            shoot = On(config, Visor, "Shoot cue and engagement card", "SHOOT / IN RANGE, the launch-zone ladder and the off-boresight target card.");
-            markers = On(config, Visor, "Threat markers", "Emitter bracket, off-screen threat chevrons and last-known positions.");
-            missileCues = On(config, Visor, "Missile defence cues", "Missile closing clock, FLARE / JAM word, the BREAK roll guide, the notch gates and the Hades roll / turn guide.");
+            shoot = Modes.Shared(On(config, Visor, "Shoot cue and engagement card", "SHOOT / IN RANGE, the launch-zone ladder and the off-boresight target card."), "shoot");
+            markers = Modes.Shared(On(config, Visor, "Threat markers", "Emitter bracket, off-screen threat chevrons and last-known positions."), "markers");
+            missileCues = Modes.Shared(On(config, Visor, "Missile defence cues", "Missile closing clock, FLARE / JAM word, the BREAK roll guide, the notch gates and the Hades roll / turn guide."), "missile");
             groundWarnings = On(config, Visor, "Ground warnings", "PULL UP and TERRAIN on the visor.");
             guides = Off(config, Visor, "Laser, notch and landing guides", "The landing tunnel. (The notch gates and Hades guides are under Missile defence cues.)");
             ordnance = Off(config, Visor, "Own missile status", "The word about your own missiles in flight (crank, support, turn away).");
@@ -81,17 +81,17 @@ namespace NukeOps.NX
 
         static bool Read(ConfigEntry<bool> entry) => entry == null || entry.Value;
 
-        internal static bool Enabled => Read(enabled);
+        internal static bool Enabled => !Modes.Vanilla && Modes.Read(enabled);
         internal static bool Wheel => Read(wheel);
-        internal static bool ShootCue => Read(shoot) || ArgusWheel.Expanded;
-        internal static bool Markers => Read(markers) || ArgusWheel.Expanded;
-        internal static bool MissileCues => Read(missileCues);
+        internal static bool ShootCue => Modes.Read(shoot) || ArgusWheel.Expanded;
+        internal static bool Markers => Modes.Read(markers) || ArgusWheel.Expanded;
+        internal static bool MissileCues => Modes.Read(missileCues);
         internal static bool GroundWarnings => Read(groundWarnings);
         internal static bool Guides => Read(guides) || ArgusWheel.Expanded;
         internal static bool Ordnance => Read(ordnance) || ArgusWheel.Expanded;
         internal static bool Declutter => Read(declutter);
         internal static bool CockpitOnly => Read(cockpitOnly);
-        internal static bool GameSounds => ArgusAudioRules.VoiceShipped && Read(replace);
+        internal static bool GameSounds => ArgusAudioRules.VoiceShipped && !Modes.Vanilla && Read(replace);
 
         /// <summary>Whether this call may sound now.</summary>
         internal static bool Allows(Tone tone)

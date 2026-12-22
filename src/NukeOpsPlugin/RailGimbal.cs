@@ -28,7 +28,7 @@ namespace NukeOps.NX
         static readonly Dictionary<Gun, RailGimbalDriver> ByGun = new Dictionary<Gun, RailGimbalDriver>();
         static bool loggedError;
 
-        internal static bool On => Plugin.RailGimbalOn == null || Plugin.RailGimbalOn.Value;
+        internal static bool On => Modes.Read(Plugin.RailGimbalOn);
         internal static bool Any => ByGun.Count > 0;
 
         // RailgunPod.AttachGimbal: the RAILGIM_ / RAILPIV| children of the Gun -> a driver; none or not understood = rails fixed straight ahead, said once in the log

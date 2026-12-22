@@ -17,6 +17,13 @@ public static class CheckDas
         tex.Apply();
         return tex;
     }
+    static Texture2D Ramp(float perRow)
+    {
+        var tex=Solid(Color.black);
+        for (int y=0;y<N;y++) for (int x=0;x<N;x++) tex.SetPixel(x,y,new Color(500,600+perRow*(y-N/2),0,1));
+        tex.Apply();
+        return tex;
+    }
     static void Require(bool ok,string reason)
     {
         if (!ok) throw new Exception("DAS check failed: "+reason);
@@ -26,11 +33,35 @@ public static class CheckDas
         BuildDas.Bake();
         Run();
     }
+    // HMD rim: a symbol pixel and its neighbours dim a white scene, far pixels leave it untouched.
+    static void CheckRim(Shader rim)
+    {
+        Require(rim!=null && rim.isSupported && rim.passCount==1,"HMD rim shader availability");
+        var m=new Material(rim);
+        var hud=new Texture2D(N,N,TextureFormat.RGBAFloat,false,true);
+        var px=new Color[N*N];
+        px[(N/2)*N+N/2]=new Color(0,1,0,1);
+        hud.SetPixels(px); hud.filterMode=FilterMode.Point; hud.Apply();
+        m.SetTexture("_MainTex",hud);
+        m.SetVector("_RimParams",new Vector4(1f/N,1f/N,2f,.5f));
+        var rt=new RenderTexture(N,N,0,RenderTextureFormat.ARGBFloat,RenderTextureReadWrite.Linear);
+        rt.Create();
+        RenderTexture.active=rt;
+        GL.Clear(false,true,Color.white);
+        Require(m.SetPass(0),"rim pass");
+        Graphics.DrawProceduralNow(MeshTopology.Triangles,3);
+        var read=new Texture2D(N,N,TextureFormat.RGBAFloat,false,true);
+        read.ReadPixels(new Rect(0,0,N,N),0,0);
+        float at=read.GetPixel(N/2,N/2).r, near=read.GetPixel(N/2+1,N/2).r, far=read.GetPixel(4,4).r;
+        Require(Mathf.Abs(at-.5f)<.02f && Mathf.Abs(near-.5f)<.02f && Mathf.Abs(far-1f)<.001f,"HMD rim "+at+"/"+near+"/"+far);
+        RenderTexture.active=null;
+    }
     public static void Run()
     {
         var bundle=AssetBundle.LoadFromFile(Path.GetFullPath("Output/huntsmen.das"));
         var shader=bundle.LoadAsset<Shader>("Assets/Huntsmen.shader");
         Require(shader.isSupported && shader.passCount==5,"shader availability");
+        CheckRim(bundle.LoadAsset<Shader>("Assets/HmdRim.shader"));
         var mat=new Material(shader);
         var mesh=new Mesh();
         mesh.vertices=new[]{new Vector3(-1,-1),new Vector3(1,-1),new Vector3(1,1),new Vector3(-1,1)};
@@ -162,6 +193,27 @@ public static class CheckDas
         mat.SetTexture("_Relief",Solid(new Color(500,200,0,4)));
         Color bhotUnit=Read(3,32);
         Require(bhotSky.r>bhotUnit.r+.5f,"black-hot sky vs unit "+bhotSky+"/"+bhotUnit);
+        // Thermal see-through and target bloom (global _HuntsmenThermal from ArgusHmdLook; zero is the old picture).
+        mat.SetVector("_Palette",new Vector4(5,1,0,0)); // WhiteHot
+        mat.SetTexture("_Outside",Solid(new Color(.9f,.9f,.9f,1))); // flat white cloud
+        var rampUp=Ramp(20); var rampDown=Ramp(-20);
+        Shader.SetGlobalVector("_HuntsmenThermal",Vector4.zero);
+        mat.SetTexture("_Relief",rampUp); float flatUp=Read(3,32).r;
+        mat.SetTexture("_Relief",rampDown); float flatDown=Read(3,32).r;
+        Shader.SetGlobalVector("_HuntsmenThermal",new Vector4(1,1,1,0));
+        mat.SetTexture("_Relief",rampUp); float seeUp=Read(3,32).r;
+        mat.SetTexture("_Relief",rampDown); float seeDown=Read(3,32).r;
+        Require(Mathf.Abs(flatUp-flatDown)<.02f && Mathf.Abs(seeUp-seeDown)>.15f,"thermal terrain through cloud "+flatUp+"/"+flatDown+"/"+seeUp+"/"+seeDown);
+        mat.SetTexture("_Outside",Solid(new Color(.1f,.1f,.1f,1)));
+        var beside=Solid(new Color(500,200,0,1));
+        for (int y=0;y<N;y++) { beside.SetPixel(34,y,new Color(500,200,0,5)); beside.SetPixel(35,y,new Color(500,200,0,5)); }
+        beside.Apply();
+        mat.SetTexture("_Relief",beside); float bloom=Read(3,32).r;
+        Shader.SetGlobalVector("_HuntsmenThermal",new Vector4(1,0,1,0));
+        float noBloom=Read(3,32).r;
+        Require(bloom>noBloom+.15f,"thermal bloom beside a tracked unit "+bloom+"/"+noBloom);
+        Shader.SetGlobalVector("_HuntsmenThermal",Vector4.zero);
+        Debug.Log("HUNTSMEN_THERMAL cloud "+flatUp+"/"+flatDown+" -> "+seeUp+"/"+seeDown+" bloom "+noBloom+" -> "+bloom);
         mat.SetVector("_Palette",new Vector4(6,1,0,0)); // Daylight colour NV (night-to-day)
         mat.SetVector("_Vision",new Vector4(1,0,0,1));
         mat.SetVector("_Lens",new Vector4(1,1,0,4));

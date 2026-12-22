@@ -17,6 +17,17 @@ namespace NukeOps.NX
         internal string Label => Captured ? "TOW CAP" : Out ? "TOW OUT" : "TOW";
         internal string Count => ammo > 0 ? ammo.ToString() : "0";
 
+        // The game's station list is private; its order is by name and the same on every machine with the same stations.
+        internal static int IndexIn(CountermeasureManager manager)
+        {
+            if (manager == null) return -1;
+            var list = AccessTools.Field(typeof(CountermeasureManager), "countermeasureStations")?.GetValue(manager) as System.Collections.IList;
+            if (list == null) return -1;
+            for (int i = 0; i < list.Count; i++)
+                if (AccessTools.Field(list[i].GetType(), "displayName")?.GetValue(list[i]) as string == "TOW") return i;
+            return -1;
+        }
+
         internal static void Install(Harmony h)
         {
             h.Patch(AccessTools.Method(typeof(CountermeasureIndicator),"Refresh"),

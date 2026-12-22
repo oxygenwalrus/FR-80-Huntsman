@@ -358,6 +358,22 @@ namespace NukeOps.NX
         // an aircraft of another DLL or a vanilla one is treated as "no aircraft": its Laser is never looked at again (no rig, no hierarchy walk)
         static Aircraft OwnOnly(Aircraft a) => NxOwn.Is(a) ? a : null;
 
+        // The aircraft a laser hangs on: what the game attached it to. NOT the transform's parents: a flying aircraft's parts are separate root objects (AeroPart.CreateRB), so in flight that
+        // search finds nothing. Until 0.5.29 it did, and in the player's own flying Huntsman pulse mode, the beam limits and the self-hit lockout were all off (no flight log ever showed them).
+        internal static Aircraft AircraftOf(Laser laser)
+        {
+            var unit = laser.attachedUnit;
+            return unit != null ? unit as Aircraft : laser.GetComponentInParent<Aircraft>();
+        }
+
+        static bool TryOwner(Laser laser, out LaserOwner owner)
+        {
+            if (Owners.TryGetValue(laser, out owner)) return true;
+            if (laser.attachedUnit == null) return false;                               // not attached yet: asked again, nothing cached
+            Owners.Add(laser, owner = new LaserOwner { aircraft = OwnOnly(AircraftOf(laser)) });
+            return true;
+        }
+
         // The beam stays inside the pod's yaw / pitch box: outside it this step's fire command is dropped (no beam, no power drawn, no damage). Every machine, not only the
         // simulating one: damage is dealt by the server. The aim point is worked out as Laser.FixedUpdate does it.
         static void BeforeBeam(Laser __instance)
@@ -365,7 +381,7 @@ namespace NukeOps.NX
             try
             {
                 if (!fireRef(__instance)) return;
-                if (!Owners.TryGetValue(__instance, out var owner)) Owners.Add(__instance, owner = new LaserOwner { aircraft = OwnOnly(__instance.GetComponentInParent<Aircraft>()) });
+                if (!TryOwner(__instance, out var owner)) return;
                 var ac = owner.aircraft;
                 var rig = ac != null ? Make(ac) : null;
                 var dt = rig != null && rig.pod != null ? dirRef(__instance) : null;
@@ -454,7 +470,7 @@ namespace NukeOps.NX
         {
             try
             {
-                if (!Owners.TryGetValue(__instance, out var owner)) Owners.Add(__instance, owner = new LaserOwner { aircraft = OwnOnly(__instance.GetComponentInParent<Aircraft>()) });
+                if (!TryOwner(__instance, out var owner)) return;
                 var ac = owner.aircraft;                                                // null (also once destroyed) = a Laser that is not on an aircraft
                 var rig = ac != null ? Make(ac) : null;
                 if (rig == null || rig.yaw == null || rig.pitch == null) return;

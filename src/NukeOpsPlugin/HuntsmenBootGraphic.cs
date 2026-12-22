@@ -18,7 +18,9 @@ namespace NukeOps.NX
         Panel drawing;
         int used;
 
-        internal void Init(Font font) { face = font; drawing = new Panel(this); }
+        internal void Init(Font font) { face = font; drawing = new Panel(this); drawing.Extra = BootJokes.Roll(new System.Random()); }
+
+        internal BootRun Run { set { drawing.Run = value; } }
 
         internal void Tick(float time)
         {
@@ -88,7 +90,7 @@ namespace NukeOps.NX
 
     // Authentic 6-pane FR-80 Huntsman power-on and pre-flight IBIT in the native 1024x512 atlas.
     // Geometry and palette match the live Huntsman MFD layout (hs_layout.py / HuntsmenScreens.cs).
-    internal abstract class BootDrawing
+    internal abstract partial class BootDrawing
     {
         protected abstract void Quad(int c, float a, float b, float d, float e, float f, float g, float h, float i);
         protected abstract void TextAt(float x, float y, int size, int color, string value, int align = 0, bool bold = false);
@@ -103,6 +105,7 @@ namespace NukeOps.NX
 
         const float Rad = 0.017453293f;
         float t;
+        internal string Extra;      // the rare joke line, or null (BootJokes.cs)
 
         static float Sat(float f) => Math.Max(0f, Math.Min(1f, f));
         static float Ease(float f) { f = Sat(f); return f * f * (3f - 2f * f); }
@@ -380,6 +383,7 @@ namespace NukeOps.NX
                 t < 7.6f ? "HADES EXT" : t < 9.0f ? "HADES STOW" : "COMPLETE";
             TextAt(238, 16, 12, allOk ? Green : Amber, phase, -1, true);
             TextAt(563, 16, 11, allOk ? Mid : White, "PASS " + pass.ToString("00") + "/" + End.Length, 1, true);
+            if (Extra != null && t >= 1.6f) TextAt(385, 36, 11, Amber, Extra, 0, true);
 
             // Clean FR-80 planform schematic (cx=384, cy=165, zoom=0.72)
             const float cx = 384f, cy = 165f, z = 0.72f;
@@ -820,7 +824,11 @@ namespace NukeOps.NX
             t = time;
             Box(0, 0, 1024, 512, Off);
 
-            if (t < 1.05f)
+            if (Run != null && t >= 1.05f)
+            {
+                PaneA_Run();
+            }
+            else if (t < 1.05f)
             {
                 PaneA_Post();
             }

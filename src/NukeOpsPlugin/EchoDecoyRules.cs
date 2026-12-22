@@ -33,7 +33,7 @@ namespace NukeOps.NX
 
     public static class EchoDecoyRules
     {
-        // Same NOMNOM Policy 4 session rule as HadesRules.AutoAllowed: single player only, never in multiplayer.
+        // Same NOMNOM Policy 4 session rule as HadesRules.AutoAllowed: the second argument is Modes.MpBlocked (online without the host's permission).
         public static bool AutoAllowed(bool setting, bool multiplayerSession) => setting && !multiplayerSession;
 
         // Only radar-guided seekers respond to an active radar decoy; IR, ARM, Optical and Laser never do.

@@ -83,6 +83,37 @@ namespace NukeOps.NX
         // the trigger where the aircraft is simulated: a running burst, or recharged with a full pulse in the capacitor
         public static bool TriggerAllowed(float now, float burstUntil, float readyAt, float chargeKJ, float energyKJ) => now < burstUntil || (now >= readyAt && chargeKJ >= energyKJ);
 
+        // A pulse hits at once and the turret aims itself, so the target's chance is time and distance: body hits first, then one through the cockpit, only from close enough.
+        // Losing the target for Sustain seconds (or changing it) starts the count again.
+        // Range (the director, 2026-12-22: "it should only kill at like 1-2 and then progressively damage on a decreasing scale with range"): whole to KillRange, then less and less,
+        // nothing at Reach. `far` = the setting "Long-range pulse laser" (off unless switched on): 5 and 12 km.
+        public const float Sustain = 4f;
+        public static float KillRange(bool far) => far ? 5000f : 2000f;
+        public static float Reach(bool far) => far ? 12000f : 8000f;
+        public static int BodyHits(float pierce) => pierce >= 800f ? 3 : 5;                 // HADES 900, Medusa 500
+        public static int Turn(int last, bool sameTarget, float since) => sameTarget && since < Sustain ? last + 1 : 0;
+        public static bool AtCockpit(int turn, float pierce, float range, bool far) => range <= KillRange(far) && turn >= BodyHits(pierce);
+
+        // the share of the hit itself left at this range, on aircraft: evenly less from KillRange to nothing at Reach
+        public static float AirShare(float range, bool far) => System.Math.Max(0f, System.Math.Min(1f, (Reach(far) - range) / (Reach(far) - KillRange(far))));
+
+        // how many times the plain blast an aircraft gets: AirBlast to KillRange, the plain one from BlastFade past it (both weaken with AirShare on top). The extra has to go first:
+        // the game's blast reaches with the cube root of its size, so faded with the hit a full charge at 3 km still destroyed 16 of 32. The long-range setting keeps the extra.
+        public const float BlastFade = 1000f;
+        public static float AirBlastAt(float range, bool far)
+        {
+            if (far) return AirBlast;
+            float left = System.Math.Max(0f, System.Math.Min(1f, (KillRange(false) + BlastFade - range) / BlastFade));
+            return 1f + (AirBlast - 1f) * left * left * left;
+        }
+
+        // the share of the pierce a glancing hit keeps (as the game's cannons: DamageEffects.ArmorPenetrate)
+        public static float Square(float facing) => System.Math.Max(facing, 0.5f);
+
+        // On an aircraft the blast is this much larger (the director, 2026-12-22: it must destroy aircraft): HADES 0.4 -> 5, Medusa 0.05 -> 0.6. Measured in the game on every stock
+        // type (Fix080/ingame.py --kill): with 0.4 the target died looking whole in 8 of 36 trials, with 5 in 1, and 10 or 20 gained nothing. Other targets keep the plain blast.
+        public const float AirBlast = 12.5f;
+
         // the share of a pulse's pierce and blast that arrives: the laser's own range falloff, never more than all of it
         public static float Share(float falloff) => System.Math.Max(0f, System.Math.Min(1f, falloff));
 
@@ -95,8 +126,8 @@ namespace NukeOps.NX
         public const float NotClosing = float.PositiveInfinity;
 
         // May the automatic mode run at all? (director 2026-11-15: a setting, default on; DEC-0300 b 2026-12-08: never in multiplayer)
-        //   the setting ("Automatic missile defence") off = off in every session; in a multiplayer session (GameManager.gameState == Multiplayer) it is always off:
-        //   the mod registry (NOMNOM policy 4) only accepts automatic countermeasures that the host controls, and this mod has no host control.
+        //   the setting ("Automatic missile defence") off = off in every session; in a multiplayer session it is off unless the host runs the mod and allows it (Modes.MpBlocked, passed in as multiplayerSession):
+        //   the mod registry (NOMNOM policy 4) only accepts automatic countermeasures that the host controls.
         public static bool AutoAllowed(bool setting, bool multiplayerSession) => setting && !multiplayerSession;
 
         public static bool InLimits(in HadesCandidate c, in HadesLimits l)
@@ -160,6 +191,22 @@ namespace NukeOps.NX
                         return true;
                     }
             return false;
+        }
+
+        /// <summary>The far edge of the roll window that starts at near (from RollToBear): roll on past this, the same way, and the
+        /// laser loses the missile again. Signed like near.</summary>
+        internal static float RollFar(float x, float y, float z, in HadesLimits l, float near)
+        {
+            double side = Math.Sqrt(x * x + y * y), bearing = Math.Atan2(x, -y);
+            int sign = near < 0f ? -1 : 1;
+            float far = Math.Abs(near);
+            while (far < Math.Abs(near) + 180f)
+            {
+                double a = bearing + sign * (far + RollStep) * Math.PI / 180;
+                if (!InArc((float)(side * Math.Sin(a)), (float)(-side * Math.Cos(a)), z, l, 0f)) break;
+                far += RollStep;
+            }
+            return sign * far;
         }
 
         /// <summary>No roll works: the side to turn to (+1 right, -1 left) so the laser can bear before the missile arrives, or 0

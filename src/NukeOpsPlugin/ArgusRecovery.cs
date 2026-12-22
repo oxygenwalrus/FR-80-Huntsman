@@ -10,6 +10,7 @@ namespace NukeOps.NX
     {
         internal int Reserve;
         internal Transform LandingThreshold, LandingEnd;     // threshold and far end of the approach the recovery page flies
+        internal float LandingWidth;                         // that runway's width, m
         internal bool OnSpeed;                               // inside the on-speed AOA bracket
         internal float ThresholdExpires;
         internal TalosBus Advisory;
@@ -341,6 +342,7 @@ namespace NukeOps.NX
                 valid = distance > 1 && axis.sqrMagnitude > .9f;
                 bus.LandingThreshold = valid ? (reverse ? strip.End : strip.Start) : null;
                 bus.LandingEnd = valid ? (reverse ? strip.Start : strip.End) : null;
+                bus.LandingWidth = strip.GetWidth();
                 bus.ThresholdExpires = Time.time + .2f;
                 header.text = strip.Arrestor ? "CARRIER   /   3°" : "RUNWAY   /   3°";
                 status.text = valid ? $"{ArgusStyle.Distance(distance).ToUpperInvariant()}     CRS {Mathf.Repeat(Mathf.Atan2(axis.x,axis.z)*Mathf.Rad2Deg,360):000}" : "PAST THRESHOLD";

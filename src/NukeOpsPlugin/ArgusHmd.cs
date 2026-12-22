@@ -24,7 +24,9 @@ namespace NukeOps.NX
 
         // Layout fractions of the half screen and offsets under the game's top items (tests read these).
         internal const float PillY = -0.30f, SecondLineY = -0.37f, NotchBottom = -0.25f, NotchSide = 0.38f;
-        internal const float EdgeX = 0.77f, EdgeYDown = 0.33f, CentreFloor = -0.18f, CentreColumn = 160f, UnmaskRadius = 90f;
+        internal const float EdgeX = 0.77f, EdgeYDown = 0.33f, CentreFloor = -0.18f, CentreColumn = 160f;
+        // Hades roll gate (E1): a scale fixed to the glass round the centre; visor units.
+        internal const float GateRadius = 150f, GateScale = 75f, GateMostWidth = 120f, GateTextY = 52f, GateHold = 1.2f;
         // Below GameTop(): RTB caret (its reason line ends above the game's missile-warning text near +150), chevron ellipse top,
         // notch gate (its top under the game's target info, y 105..150).
         internal const float RtbUnder = 8f, EdgeUnder = 35f, NotchUnder = 158f;
@@ -43,8 +45,10 @@ namespace NukeOps.NX
 
         ArgusWheelRules.Contacts filter;
         static readonly string[] courses = MakeCourses("RTB "), notches = MakeCourses("NOTCH "), engaging = MakeSeconds(ArgusRules.HadesEngaging + "  ");
+        static readonly string[] rollsLeft = MakeDegrees("ROLL L  "), rollsRight = MakeDegrees("ROLL R  ");
+        float gateWidth;          // the last roll window shown, signed; the green gate keeps it
         RectTransform root, defenceGroup;
-        Cue defensive, defensiveDetail, unmaskTick, noteCue, notchCue, trackCue, rollCue;
+        Cue defensive, noteCue, notchCue, trackCue, rollCue;
         readonly Vector3[] gates = new Vector3[ArgusGuides.TrackGates];
         readonly float[] gateHeadings = new float[ArgusGuides.TrackGates], gateBanks = new float[ArgusGuides.TrackGates];
         bool wasMasked;
@@ -71,6 +75,7 @@ namespace NukeOps.NX
                 {
                     var image = Rect(Node, "Stroke", 1, 1).gameObject.AddComponent<Image>();
                     image.raycastTarget = false;
+                    ArgusHmdLook.Stroke(image);
                     Lines[i] = image;
                 }
                 labelY = -(13f + 0.6f * size);
@@ -192,17 +197,15 @@ namespace NukeOps.NX
             root = Rect(center, "ARGUS", 0, 0);
             defenceGroup = Rect(root, "Defence", 0, 0);
             defensive = new Cue(defenceGroup, font, size, 4);
-            defensiveDetail = new Cue(defenceGroup, font, size, 10);
-            unmaskTick = new Cue(defenceGroup, font, size, 2);
             noteCue = new Cue(root, font, size, 2);
             notchCue = new Cue(defenceGroup, font, size, 20);       // 12 box, 2 caret, 4 label marks: 18
             trackCue = new Cue(defenceGroup, font, size, ArgusGuides.TrackGates * 16);    // a gate: outline, four corner brackets, four side ticks
-            rollCue = new Cue(defenceGroup, font, size, 24);
-            foreach (var cue in new[] { defensive, defensiveDetail, unmaskTick, noteCue, notchCue, trackCue, rollCue })
+            rollCue = new Cue(defenceGroup, font, size, 96);   // roll guide, or the Hades gate (about 80)
+            foreach (var cue in new[] { defensive, noteCue, notchCue, trackCue, rollCue })
             {
                 if (cue != trackCue) foreach (var line in cue.Lines) DarkEdge(line);
             }
-            foreach (var cue in new[] { defensive, noteCue, notchCue })
+            foreach (var cue in new[] { defensive, noteCue, notchCue, rollCue })
             {
                 cue.Label.fontSize = Mathf.RoundToInt(cue.Label.fontSize * (cue == notchCue ? .9f : 1.1f));
             }
@@ -220,6 +223,13 @@ namespace NukeOps.NX
         {
             var result = new string[360];
             for (int i = 0; i < result.Length; i++) result[i] = prefix + i.ToString("000");
+            return result;
+        }
+
+        static string[] MakeDegrees(string prefix)
+        {
+            var result = new string[181];
+            for (int i = 0; i < result.Length; i++) result[i] = prefix + i + "\u00b0";
             return result;
         }
 
@@ -325,15 +335,13 @@ namespace NukeOps.NX
             var talos = bus.Talos;
             defenceGroup.gameObject.SetActive(false);
             defensive.Hide();
-            defensiveDetail.Hide();
-            unmaskTick.Hide();
             notchCue.Hide();
             trackCue.Hide();
             rollCue.Hide();
-            // Hades was masked and the pilot rolled it clear: a short tick confirms the laser can see the missile.
+            // Hades was masked and the pilot rolled it clear: the gate turns green and confirms the laser can see the missile.
             bool masked = talos.Hades == TalosHadesStatus.Masked;
             if (wasMasked && (talos.Hades == TalosHadesStatus.Engaging || (talos.Hades == TalosHadesStatus.Ready && talos.HadesReach > 0)))
-                unmaskedUntil = Time.time + 0.8f;
+                unmaskedUntil = Time.time + GateHold;
             else if (masked || talos.Hades == TalosHadesStatus.Off || talos.Missiles == 0) unmaskedUntil = 0f;
             wasMasked = masked;
             bool unmasked = Time.time < unmaskedUntil;
@@ -712,40 +720,17 @@ namespace NukeOps.NX
                 defensive.Line(new Vector2(halfW, y - 5f), new Vector2(halfW, y + 5f), hair, 2f);
                 defensive.End();
             }
-            if (!roll)
+            // The roll gate is fixed to the glass. A pull-up or a break outranks it: then the pill alone says which way to roll.
+            if (roll)
             {
-                // A higher guide is up (pull-up, break): the pill alone says which way to roll.
+                gateWidth = Mathf.Clamp(state.UnmaskFar - state.UnmaskRoll, -GateMostWidth, GateMostWidth);
+                DrawRollGate(state.UnmaskRoll, gateWidth, false);
             }
-            else if (aircraft != null && DrawRollGuide(camera, aircraft.transform, state.UnmaskRoll))
+            else if (unmasked && topGuide != ArgusGuides.GuideKind.PullUp && topGuide != ArgusGuides.GuideKind.Break)
             {
-                // The roll guide sits in the world ahead of the nose; the flat arc below is only for when the pilot looks away from it.
-            }
-            else
-            {
-                var amber = ArgusStyle.Guide;
-                defensiveDetail.Begin(Vector2.zero, amber);
-                float arc = Mathf.Sign(state.UnmaskRoll) * Mathf.Clamp(Mathf.Abs(state.UnmaskRoll), 16, 170) * Mathf.Deg2Rad;
-                Vector2 from = Vector2.up * UnmaskRadius;
-                for (int i = 1; i <= 8; i++)
-                {
-                    float a = arc * i / 8f;
-                    var to = new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * UnmaskRadius;
-                    defensiveDetail.Line(from, to, amber);
-                    from = to;
-                }
-                var radial = from.normalized;
-                var tangent = new Vector2(radial.y, -radial.x) * Mathf.Sign(arc);
-                defensiveDetail.Line(from, from - tangent * 12 + radial * 6, amber);
-                defensiveDetail.Line(from, from - tangent * 12 - radial * 6, amber);
-                defensiveDetail.End();
-            }
-            if (unmasked)
-            {
-                var green = ArgusStyle.Normal;
-                unmaskTick.Begin(Vector2.up * UnmaskRadius, green);     // the pill below already says HADES
-                unmaskTick.Line(new Vector2(-7, 1), new Vector2(-2, -5), green);
-                unmaskTick.Line(new Vector2(-2, -5), new Vector2(8, 7), green);
-                unmaskTick.End();
+                // Green, with the pointer inside it.
+                float inside = Mathf.Sign(gateWidth) * Mathf.Min(12f, Mathf.Abs(gateWidth) * 0.5f);
+                DrawRollGate(-inside, gateWidth, true);
             }
             if (guide && aircraft != null && state.Move != DefenceMove.Notch && state.Move != DefenceMove.None)
             {
@@ -895,9 +880,54 @@ namespace NukeOps.NX
             }
         }
 
-        // Hades masked: the wing line to roll to, fixed in the world ahead of the nose, the aircraft's own wing line beside it,
-        // and a curved track with an arrow from the leading wing tip to its place. False when the guide is out of view.
-        bool DrawRollGuide(Camera camera, Transform tf, float unmaskRoll) => DrawRollGuide(camera, tf, unmaskRoll, ArgusStyle.Guide, 16f);
+        /// <summary>A point of the gate's scale: degrees from the top, clockwise (+ = a right roll).</summary>
+        static Vector2 GatePoint(float degrees, float radius)
+        {
+            float a = degrees * Mathf.Deg2Rad;
+            return new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * radius;
+        }
+
+        // Hades roll gate (director, 2026-12-20, "the e1 gate looks the best"). Fixed: a pointer at the top of a bank scale and the
+        // own-aircraft waterline. Moving: the gate, every roll at which the laser sees the missile, from `near` over `width` (both
+        // signed, + = right). The pilot rolls it over the pointer; green once the laser can see.
+        void DrawRollGate(float near, float width, bool good)
+        {
+            var color = good ? ArgusStyle.Normal : ArgusStyle.Guide;
+            var own = good ? ArgusStyle.Normal : Color.white;
+            var faint = Color.white;
+            faint.a = 0.3f;
+            int degrees = Mathf.Clamp(Mathf.RoundToInt(Mathf.Abs(near)), 0, 180);
+            var text = good ? "HADES SEES IT" : (near < 0f ? rollsLeft : rollsRight)[degrees];
+            rollCue.Begin(new Vector2(0f, GateTextY - rollCue.LabelY), color, text);
+            var o = new Vector2(0f, rollCue.LabelY - GateTextY);                       // the scale's centre, from the cue's node
+            Vector2 At(float a, float r) => o + GatePoint(a, r);
+            void Arc(float from, float to, float r, Color c, float w)
+            {
+                int steps = Mathf.Max(1, Mathf.CeilToInt(Mathf.Abs(to - from) / 8f));
+                for (int i = 0; i < steps; i++)
+                    rollCue.Line(At(Mathf.Lerp(from, to, i / (float)steps), r), At(Mathf.Lerp(from, to, (i + 1) / (float)steps), r), c, w);
+            }
+            Arc(-GateScale, GateScale, GateRadius, faint, 2f);
+            for (int a = -70; a <= 70; a += 10) rollCue.Line(At(a, GateRadius - 6f), At(a, GateRadius - 13f), faint, 2f);
+            Arc(near, near + width, GateRadius + 2f, color, 14f);
+            rollCue.Line(At(near, GateRadius - 14f), At(near, GateRadius + 18f), color, 5f);
+            rollCue.Line(At(near + width, GateRadius - 14f), At(near + width, GateRadius + 18f), color, 5f);
+            if (!good && Mathf.Abs(near) > 6f)
+            {
+                float r = GateRadius - 24f, back = near - Mathf.Sign(near) * 5f;       // lead arrow: pointer to the gate's near edge
+                Arc(0f, near, r, color, 3f);
+                rollCue.Line(At(near, r), At(back, r + 8f), color, 3.5f);
+                rollCue.Line(At(near, r), At(back, r - 8f), color, 3.5f);
+            }
+            rollCue.Glyph(ArgusSprites.Pointer, At(0f, GateRadius - 24.5f), new Vector2(34f, 31f), 0f, own);
+            var w0 = new Vector2(-46f, 0f);
+            foreach (var w1 in new[] { new Vector2(-18f, 0f), new Vector2(-9f, -11f), new Vector2(0f, 0f), new Vector2(9f, -11f), new Vector2(18f, 0f), new Vector2(46f, 0f) })
+            {
+                rollCue.Line(o + w0, o + w1, Color.white, 4f);
+                w0 = w1;
+            }
+            rollCue.End();
+        }
 
         bool DrawRollGuide(Camera camera, Transform tf, float wanted, Color color, float least)
         {

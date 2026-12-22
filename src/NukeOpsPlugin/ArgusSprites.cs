@@ -7,13 +7,20 @@ namespace NukeOps.NX
     // Every sprite is white with smooth alpha edges so Unity UI Images tint cleanly to the active ArgusStyle theme.
     internal static class ArgusSprites
     {
-        static Sprite softLine, ring, wheelArc, wheelRing, taskRing, chevron, caret, diamond, chamferPill;
+        static Sprite softLine, ring, pointer, wheelArc, wheelRing, taskRing, chevron, caret, diamond, chamferPill;
 
         internal static Sprite SoftLine => softLine != null ? softLine : (softLine = Make(8, 8, (x, y, w, h) =>
         {
             // Smooth vertical edge feathering so rotated vector strokes are antialiased along their length.
             float v = (y + 0.5f) / h * 2f - 1f;
             return Smooth(1f, 0.45f, Mathf.Abs(v));
+        }));
+
+        // A filled triangle, tip up: the fixed own-aircraft pointer of the Hades roll gate.
+        internal static Sprite Pointer => pointer != null ? pointer : (pointer = Make(64, 64, (x, y, w, h) =>
+        {
+            float px = Mathf.Abs((x + 0.5f) / w * 2f - 1f), py = (y + 0.5f) / h;
+            return Mathf.Clamp01(((1f - py) * 0.94f - px) * w * 0.5f + 0.5f);
         }));
 
         internal static Sprite Ring => ring != null ? ring : (ring = Make(128, 128, (x, y, w, h) =>

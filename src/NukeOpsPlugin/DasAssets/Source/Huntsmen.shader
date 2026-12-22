@@ -78,6 +78,49 @@ Shader "Hidden/Huntsmen/D19"
             float facade=step(c.z,-.5)*.65;
             return saturate(max(max(rim,coast),facade))*(1-smoothstep(12000,24000,c.x));
         }
+        float4 _HuntsmenThermal;   // x: see through cloud, y: tracked target bloom, z: scene detail (ArgusHmdLook; 0 = off)
+        // Thermal cues for one pixel: x cloud/haze cover of the scene image, y local contrast, z tracked unit close by, w terrain slope shade.
+        float4 thermalCues(sampler2D tex, float2 suv, float2 texel, float2 ruv, float4 c)
+        {
+            float4 k=_HuntsmenThermal;
+            if (max(k.x,max(k.y,k.z))<=.001) return float4(0,0,0,.5);
+            const float3 W=float3(.2126,.7152,.0722);
+            float3 s0=tex2Dlod(tex,float4(suv,0,0)).rgb;
+            float l0=dot(s0,W);
+            float2 r=abs(texel)*3;
+            float sum=0, sq=0, dlo=1e4, dhi=-1e4;
+            [unroll] for (int i=0;i<8;i++)
+            {
+                float an=i*.7853982;
+                float l=dot(tex2Dlod(tex,float4(suv+float2(cos(an),sin(an))*r,0,0)).rgb,W);
+                sum+=l; sq+=l*l; dlo=min(dlo,l0-l); dhi=max(dhi,l0-l);
+            }
+            float m=sum/8;
+            float spread=max(0,sq/8-m*m);
+            float hi=max(s0.r,max(s0.g,s0.b)), lo=min(s0.r,min(s0.g,s0.b));
+            float sat=(hi-lo)/max(hi,.001);
+            // Cloud and haze: bright, grey and smooth. Far terrain counts as hazy too.
+            float cloud=smoothstep(.38,.70,m)*(1-smoothstep(.08,.24,sat))*(1-smoothstep(.0008,.006,spread));
+            if (c.a>=.5 && c.a<2.5) cloud=max(cloud,smoothstep(6000,20000,c.x)*.6);
+            // Point-like only: a spot brighter (or darker) than every sample around it. Edges of cloud, fields and roads score 0.
+            float detail=max(0,max(dlo,-dhi))/max(m,.08);
+            float2 rr=abs(_Relief_TexelSize.xy)*2.5;
+            float4 a=tex2Dlod(_Relief,float4(ruv+float2(rr.x,0),0,0)), b=tex2Dlod(_Relief,float4(ruv-float2(rr.x,0),0,0));
+            float4 d=tex2Dlod(_Relief,float4(ruv+float2(0,rr.y),0,0)), e=tex2Dlod(_Relief,float4(ruv-float2(0,rr.y),0,0));
+            float4 f=tex2Dlod(_Relief,float4(ruv+rr*.7,0,0)), g=tex2Dlod(_Relief,float4(ruv-rr*.7,0,0));
+            float4 h=tex2Dlod(_Relief,float4(ruv+float2(rr.x,-rr.y)*.7,0,0)), j=tex2Dlod(_Relief,float4(ruv+float2(-rr.x,rr.y)*.7,0,0));
+            float ids=max(max(max(a.a,b.a),max(d.a,e.a)),max(max(f.a,g.a),max(h.a,j.a)));
+            float near=c.a>=2.5 ? 0 : step(2.5,ids);
+            float shade=.5;
+            float lowId=min(min(a.a,b.a),min(d.a,e.a)), highId=max(max(a.a,b.a),max(d.a,e.a));
+            if (c.a>=.5 && c.a<1.5 && c.x>0 && lowId>=.5 && highId<2.5)
+            {
+                float run=max(1,c.x*2*_Lens.y*rr.y*2);
+                float2 grad=float2(a.y-b.y,d.y-e.y)/run;
+                shade=saturate(.5+.45*clamp(dot(grad,float2(-.6,.8)),-1.2,1.2));
+            }
+            return float4(cloud,detail,near,shade);
+        }
         void addPlumeRing(float2 vp, float4 pl, float aspect, float sig, inout float3 rgb, inout float alpha)
         {
             if (pl.w<.5) return;
@@ -217,7 +260,7 @@ Shader "Hidden/Huntsmen/D19"
             // 5: 6th-gen White-Hot FLIR (dark charcoal sky, crisp silver-grey ground, pure white hot targets)
             return v*float3(.95,.98,1);
         }
-        float3 gradeOptics(float3 sc, float4 rel, float edgeDetail, float mode)
+        float3 gradeOptics(float3 sc, float4 rel, float edgeDetail, float mode, float4 cue)
         {
             float luma=dot(sc,float3(.2126,.7152,.0722));
             float clarity=_VisorOpt.x;
@@ -239,17 +282,27 @@ Shader "Hidden/Huntsmen/D19"
             float x=max(0,luma*_Lens.w*max(.01,1+_Optics.y));
             float v=pow(x/(.72+x),.78);
             float heat;
+            float see=saturate(cue.x*_HuntsmenThermal.x*1.25);
             if (rel.a>=11.5) heat=1;                                                   // boosting missile plume: peak IR
-            else if (rel.a>=2.5) heat=lerp(.86,.98,saturate(v*1.15));                  // tracked unit: hot target
-            else if (rel.a>=1.5) heat=lerp(.04,.16,v);                                 // water: cool
+            else if (rel.a>=2.5) heat=lerp(.90,1.0,saturate(v*1.15));                  // tracked unit: hot target, clear of the brightest ground
+            else if (rel.a>=1.5) heat=lerp(.04,.14,lerp(v,.25,see));                   // water: cool, calm under cloud
             else if (rel.a>=.5)                                                        // ground/terrain: high-clarity + fog-piercing
             {
                 float g=saturate((v-.12)*1.45);
-                float elev=smoothstep(0,1400,rel.y)*.14;
-                float pierce=edgeDetail*clarity*.26;
-                heat=lerp(.14,.74,saturate(g+elev+pierce));
+                float elev=smoothstep(0,1400,rel.y)*.12;
+                float pierce=edgeDetail*clarity*.34;
+                float seen=saturate(g+elev+pierce);
+                // Under cloud or haze the image says little: ground heat from the terrain the visor knows (height, slope, ridges, coast).
+                float known=saturate(.18+smoothstep(0,1400,rel.y)*.30+(cue.w-.5)*.9+edgeDetail*.45);
+                float t=lerp(seen,known,see);
+                heat=lerp(.12,.62,saturate(t));
+                // A small spot unlike everything around it in clear air (a vehicle, a hut) runs hot: above the ground band, below
+                // tracked targets. Never through cloud.
+                heat=max(heat,lerp(heat,.78,saturate(cue.y*3.5)*_HuntsmenThermal.z*(1-see)));
             }
-            else heat=lerp(.02,.11,v*.55);                                             // sky & clouds: always cold
+            else heat=lerp(.02,.10,v*.55);                                             // sky & clouds: always cold
+            // Hot bloom around tracked units (friend or foe), so a vehicle a few pixels wide still reads.
+            heat=max(heat,lerp(heat,.84,cue.z*_HuntsmenThermal.y));
             return falseColour(heat,mode);
         }
         float3 nightColour(float3 scene)
@@ -428,7 +481,7 @@ Shader "Hidden/Huntsmen/D19"
                         float grey=lerp(.09,.55,smoothstep(0,1100,h));
                         float3 base=lerp(day,grey.xxx,night);
                         if (_Palette.x>.5 && _Palette.x<5.5 && _Palette.y>.001)
-                            base=lerp(base,falseColour(lerp(.16,.72,smoothstep(0,1100,h)),_Palette.x),_Palette.y);
+                            base=lerp(base,falseColour(lerp(.14,.60,smoothstep(0,1100,h)),_Palette.x),_Palette.y);
                         float major=abs(frac(h/200+.5)-.5)*200;
                         float minor=abs(frac(h/50+.5)-.5)*50;
                         float contour=(1-smoothstep(.1,1.25,major/pixel))+
@@ -483,8 +536,10 @@ Shader "Hidden/Huntsmen/D19"
                 {
                     float2 sUv=float2(uv.x,lerp(uv.y,1-uv.y,_Palette.w));
                     float3 sc=sharpenSample(_SceneColor,sUv,_SceneColor_TexelSize.xy,_VisorOpt.x);
+                    float4 cue=float4(0,0,0,.5);
+                    if (_Palette.x>.5 && _Palette.x<5.5) cue=thermalCues(_SceneColor,sUv,_SceneColor_TexelSize.xy,uv,c);
                     float3 effect=_Palette.x>.5
-                        ? gradeOptics(sc,c,reliefEdgeDetail(uv,c),_Palette.x)
+                        ? gradeOptics(sc,c,reliefEdgeDetail(uv,c),_Palette.x,cue)
                         : nightColour(sc);
                     float3 graded=lerp(sc,effect,_Palette.y*sig);
                     float3 finalRgb=lerp(graded,outRgb,outA);
@@ -532,7 +587,9 @@ Shader "Hidden/Huntsmen/D19"
                 if (_Palette.x>.5 && _Palette.y>.001)
                 {
                     float edgeDet=reliefEdgeDetail(uv,rel);
-                    scene=lerp(scene,gradeOptics(scene,rel,edgeDet,_Palette.x),_Palette.y);
+                    float4 cue=float4(0,0,0,.5);
+                    if (_Palette.x<5.5) cue=thermalCues(_Outside,src,_Outside_TexelSize.xy,uv,rel);
+                    scene=lerp(scene,gradeOptics(scene,rel,edgeDet,_Palette.x,cue),_Palette.y);
                 }
                 else
                 {

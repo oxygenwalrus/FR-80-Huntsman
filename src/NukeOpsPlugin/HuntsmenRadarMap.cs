@@ -117,7 +117,7 @@ namespace NukeOps.NX
         internal const bool Default = false;
 #endif
         static readonly List<HuntsmenRadarMap> Active = new List<HuntsmenRadarMap>();
-        internal static bool UseCustom => Plugin.CustomRadarScreen != null && Plugin.CustomRadarScreen.Value;
+        internal static bool UseCustom => Plugin.CustomRadarScreen != null && Plugin.CustomRadarScreen.Value && !Modes.Vanilla;
         internal static void OnSettingChanged()
         {
             for (int i = Active.Count - 1; i >= 0; i--)

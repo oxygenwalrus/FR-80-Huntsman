@@ -43,6 +43,7 @@ namespace NukeOps.NX
             public float burstUntil = -100f, readyAt = -100f, recoverUntil = -100f, baseScale = -1f, toldAt = -100f, askedAt = -100f;
             public float shotAt = -100f;
             public bool vehicular;
+            public Unit aimedAt; public Transform aimPart; public int turn; public bool deep; public float aimedLast = -100f;       // the piece of the target the pulses go for
         }
 
         static readonly ConditionalWeakTable<Laser, State> States = new ConditionalWeakTable<Laser, State>();
@@ -55,9 +56,11 @@ namespace NukeOps.NX
         static AccessTools.FieldRef<Laser, Unit> targetRef;
         static AccessTools.FieldRef<Laser, AudioClip> soundRef;
         static AccessTools.FieldRef<Laser, AudioSource[]> sourcesRef;
+        const float Through = 3f;                        // the line runs this far past the aim point: a part's own pivot can lie on or just short of its surface
         const float BoltLength = 40f, BoltSpeed = 2600f, BoltRange = 6000f;
         const float ShellSpeed = 1100f;                  // the speed a pulse penetrates with (the game's cannons): it traces 110 m past the struck surface
         const float BlastClear = 25f;                    // no blast closer than this to the muzzle: it would reach the own aircraft
+        const float AirBlastClear = 60f;                 // the same for the larger blast on aircraft: 5 kg throws fragments 34 m, and the muzzle is under the nose
         const float HitFire = 0.6f;                      // the flash and lick of flame where a pulse lands
         static GameObject flame;
         static bool broken, flameMissing, gunSearched;
@@ -86,9 +89,28 @@ namespace NukeOps.NX
                 // Low: after the turret's beam limit and self-hit lockout (LaserTurret.BeforeBeam), so a held beam uses up no pulse
                 harmony.Patch(update, prefix: new HarmonyMethod(typeof(LaserPulse), nameof(Before)) { priority = Priority.Low },
                               postfix: new HarmonyMethod(typeof(LaserPulse), nameof(After)));
+                harmony.Patch(AccessTools.Method(typeof(Pilot), nameof(Pilot.TakeDamage)), prefix: new HarmonyMethod(typeof(LaserPulse), nameof(PilotHit)));
                 harmony.Patch(fire, prefix: new HarmonyMethod(typeof(LaserPulse), nameof(Trigger)) { priority = Priority.Low });
             }
             catch (Exception e) { broken = true; Plugin.Log.LogWarning("Laser pulse mode not available (the laser fires its steady beam): " + e.Message); }
+        }
+
+        // "Long-range pulse laser": read live; joined to a host, that host's choice counts, or the standard if none is shared (Modes). The damage is always worked out by the server's own setting.
+        internal const string FarKey = "Long-range pulse laser";
+        internal const string FarText = "The pulse laser kills aircraft from up to 5 km and damages them up to 12 km. Off (standard): it kills inside 2 km, and the damage falls off from there to nothing at 8 km. Online the host's choice counts.";
+        internal static BepInEx.Configuration.ConfigEntry<bool> FarOn;
+        static bool Far => FarOn != null && Modes.ReadServerSide(FarOn);
+        static readonly HashSet<WeaponInfo> Infos = new HashSet<WeaponInfo>();              // the pulse lasers' own WeaponInfos: the HUD shows their true reach
+
+        internal static void BindFar(BepInEx.Configuration.ConfigFile config)
+        {
+            FarOn = Modes.Shared(config.Bind(HadesDefence.Section, FarKey, false, FarText), "farpulse");
+            Modes.Changed += ShowReach;
+        }
+
+        static void ShowReach()
+        {
+            foreach (var i in Infos) if (i != null) i.targetRequirements.maxRange = PulseRules.Reach(Far);
         }
 
         // the automatic defence off for a while after a pulse
@@ -99,12 +121,16 @@ namespace NukeOps.NX
         static State Of(Laser laser)
         {
             if (States.TryGetValue(laser, out var s)) return s;
-            var ac = laser.GetComponentInParent<Aircraft>();
+            var ac = LaserTurret.AircraftOf(laser);
             if (ac == null) return null;                                        // not on an aircraft (yet): asked again, nothing cached
             s = new State { aircraft = ac };
             if (NxOwn.Is(ac)) s.cfg = Read(ac, laser);
             States.Add(laser, s);
-            if (s.cfg != null) { Fitted.Remove(ac); Fitted.Add(ac, s); }
+            if (s.cfg != null)
+            {
+                Fitted.Remove(ac); Fitted.Add(ac, s);
+                Infos.Add(laser.info); ShowReach();
+            }
             return s;
         }
 
@@ -137,6 +163,11 @@ namespace NukeOps.NX
             }
             catch (Exception e) { Plugin.Log.LogWarning($"Laser pulse on {ac.name}: marker not usable for {mount} ({e.Message}); steady beam"); return null; }
         }
+
+        // True only while a body hit is dealt: it does not reach the pilot, who dies by the cockpit shot, and so only inside KillRange (the director, 2026-12-22: "it should only kill at
+        // like 1-2"). Fire, a crash or being torn apart can still kill him afterwards. Not with the long-range setting.
+        static bool sparePilot;
+        static bool PilotHit() => !sparePilot;
 
         // the trigger on the machine that simulates the aircraft: refused while the pulse laser is recharging or the capacitor cannot fill a pulse
         static bool Trigger(WeaponStation __instance, Unit owner)
@@ -225,32 +256,97 @@ namespace NukeOps.NX
             var dt = dirRef(laser);
             var mount = laser.transform;
             var target = targetRef(laser);
-            var part = partRef(laser);
-            var aimed = part != null ? part.GetComponent<UnitPart>() : null;
-            if (target != null && aimed != null && (aimed.IsDetached() || aimed.hitPoints <= 0f))       // that piece is gone: on to another one
-            { part = target.GetRandomPart(); partRef(laser) = part; }
+            var part = AimPart(s, target, partRef(laser));
             Vector3 aim = part != null ? part.position : mount.position + mount.forward * 20000f;
             if (target != null && ac.NetworkHQ != null && !ac.NetworkHQ.IsTargetBeingTracked(target) && ac.NetworkHQ.TryGetKnownPosition(target, out var known)) aim = known.ToLocalPosition();
             if (dt == null) return;
-            bool struckSomething = Physics.Linecast(dt.position, aim, out var hit, ~(int)PhysicsLayers.ExclusionZonesMask);
+            bool struckSomething = Physics.Linecast(dt.position, aim + (aim - dt.position).normalized * Through, out var hit, ~(int)PhysicsLayers.ExclusionZonesMask);
             Volley(laser, s, dt.position, struckSomething ? hit.point : dt.position + Vector3.ClampMagnitude(aim - dt.position, BoltRange));
             if (!struckSomething) return;
             Vector3 dir = (hit.point - dt.position).normalized;
             var struck = hit.collider.GetComponent<IDamageable>();
+            if (struck != null && struck.GetUnit() == ac) return;                               // the turret checks the line to the target's centre; this one may pass closer
             Impact(hit, dir, struck != null);
             var curve = curveRef(laser);
             float share = PulseRules.Share(curve != null ? curve.Evaluate(hit.distance) : 1f);
+            bool air = struck != null && struck.GetUnit() is Aircraft;
+            if (air) share *= PulseRules.AirShare(hit.distance, Far);
             if (share <= 0f) return;
             if (NetworkManagerNuclearOption.i.Server.Active)
             {
-                float blast = PulseRules.Blast(c.blast, share, hit.distance, BlastClear);
-                DamageEffects.ArmorPenetrate(hit.point - dir * 0.1f, dir * ShellSpeed, ShellSpeed, c.pierce * share, blast, ac.persistentID);
+                float blast = PulseRules.Blast(air ? c.blast * PulseRules.AirBlastAt(hit.distance, Far) : c.blast, share, hit.distance, air ? AirBlastClear : BlastClear);
+                if (air && !s.deep)
+                {
+                    // a body hit stops at the piece it strikes: one from behind went down the whole fuselage and killed the pilot with the first pulse, at any range
+                    sparePilot = !Far;
+                    try
+                    {
+                        if (blast > 0f) DamageEffects.BlastFrag(blast, hit.point - dir * 0.1f, ac.persistentID, PersistentID.None);
+                        struck.TakeDamage(PulseRules.Square(Vector3.Dot(dir, -hit.normal)) * c.pierce * share, 0f, 1f, 0f, 0f, ac.persistentID);
+                    }
+                    finally { sparePilot = false; }
+                }
+                else DamageEffects.ArmorPenetrate(hit.point - dir * 0.1f, dir * ShellSpeed, ShellSpeed, c.pierce * share, blast, ac.persistentID);
             }
             if (struck == null) return;
             var unit = struck.GetUnit();
             var hud = SceneSingleton<CombatHUD>.i;
             if (unit != null && hud != null && hud.aircraft == ac) hud.DisplayHit(hit.point.ToGlobalPosition(), unit);
             if (c.burnS > 0f && c.burnPerS > 0f) Ignite(hit, c, ac.persistentID);
+        }
+
+        // Which piece of the target: the game itself aims at the target's centre since 2026-12-21, so the pulse keeps its own choice, a new one when that piece is shot off or wrecked.
+        // A missile is aimed at whole. `centre` is the game's own aim (null = no target: straight ahead).
+        static Transform AimPart(State s, Unit target, Transform centre)
+        {
+            if (target == null || target is Missile) { s.aimedAt = null; s.aimPart = null; return centre; }
+            if (target is Aircraft victim)
+            {
+                float now = Time.timeSinceLevelLoad;
+                s.turn = PulseRules.Turn(s.turn, s.aimedAt == target, now - s.aimedLast); s.aimedAt = target; s.aimedLast = now;
+                float range = Vector3.Distance(victim.transform.position, s.aircraft.transform.position);
+                var cockpit = PulseRules.AtCockpit(s.turn, s.cfg.pierce, range, Far) ? Cockpit(victim) : null;
+                s.deep = cockpit != null;
+                return cockpit ?? Body(victim) ?? centre;
+            }
+            if (s.aimedAt == target && Usable(s.aimPart)) return s.aimPart;
+            s.aimedAt = target; s.aimPart = null;
+            for (int i = 0; i < 8 && !Usable(s.aimPart); i++) s.aimPart = target.GetRandomPart();
+            return s.aimPart != null ? s.aimPart : centre;
+        }
+
+        // An aircraft is taken apart (the director, 2026-12-22: "it isn't really destroying aircraft like I want"): pulses break the body, then one goes through the cockpit. The game
+        // counts an aircraft destroyed only when its pilot is dead, so one stripped to its cockpit still "lived"; a random piece was mostly wing. How many body hits come first, and
+        // from how far the cockpit can be hit, is the balance (the director the same day: "a little too strong ... it's hit scan so it needs better balance"): PulseRules.AtCockpit.
+        static Transform Cockpit(Aircraft victim)
+        {
+            var pilot = victim.pilots != null && victim.pilots.Length > 0 ? victim.pilots[0] : null;
+            return pilot != null && !pilot.dead && !pilot.ejected ? pilot.transform : null;
+        }
+
+        // the whole piece nearest the middle of what is still attached, then the next one out
+        static Transform Body(Aircraft victim)
+        {
+            var parts = victim.GetAllParts();
+            Vector3 sum = Vector3.zero; int n = 0;
+            foreach (var p in parts) if (p != null && Usable(p.transform)) { sum += p.transform.position; n++; }
+            if (n == 0) return null;
+            Vector3 middle = sum / n;
+            Transform best = null; float least = float.MaxValue;
+            foreach (var p in parts)
+            {
+                if (p == null || !Usable(p.transform)) continue;
+                float d = (p.transform.position - middle).sqrMagnitude;
+                if (d < least) { least = d; best = p.transform; }
+            }
+            return best;
+        }
+
+        static bool Usable(Transform t)
+        {
+            if (t == null) return false;
+            var part = t.GetComponent<UnitPart>();
+            return part == null || (!part.IsDetached() && part.hitPoints > 0f);
         }
 
         // the visible shot: copies of the laser's own beam mesh cut to a short length, flying from the muzzle to the struck point. Cosmetic only; the damage is dealt by Shoot.

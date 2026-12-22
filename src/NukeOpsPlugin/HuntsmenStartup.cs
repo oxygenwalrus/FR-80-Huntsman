@@ -17,6 +17,8 @@ namespace NukeOps.NX
         readonly List<Joint> joints = new List<Joint>();
         LaserTurret.Rig live, display;
         float start, elapsed;
+        BootRun game;                                    // the rare playable start (BootRun.cs), else null
+        float Length => game != null ? BootRun.Length : End;
         int depth, poseFrame;
         const float End = 10f;
         const float SweepEnd = 1.6f + 2.6f + 2f;            // the last surface's sweep is over (Before: start 1.6 s + spread 2.6 s + 2 s each)
@@ -127,6 +129,9 @@ namespace NukeOps.NX
             mask.blocksRaycasts = false;
             instruments = Add<HuntsmenBootGraphic>(bg.transform, "Flight systems", 0, 0, 1024, 512);
             instruments.Init(font);
+            var random = new System.Random();
+            if (random.Next(BootRun.OneIn) == 0 || (Plugin.RunEveryStart != null && Plugin.RunEveryStart.Value))
+                instruments.Run = game = new BootRun(random);
         }
 
         sealed class Joint
@@ -196,7 +201,7 @@ namespace NukeOps.NX
             try
             {
                 elapsed = Time.time - start;
-                if (canvas == null || aircraft == null || (locked && elapsed >= End)) { enabled = false; return; }
+                if (canvas == null || aircraft == null || (locked && elapsed >= Length)) { enabled = false; return; }
                 if (!aircraft.IsLanded())
                 {
                     // Wheel contact can arrive after the cockpit, especially on a cold spawn.
@@ -222,7 +227,14 @@ namespace NukeOps.NX
                 if (holding && elapsed >= SweepEnd) Release();
                 if (holding) OpenBrakes();
                 mask.transform.SetAsLastSibling();
-                mask.alpha = Mathf.Clamp01((End - elapsed) / .45f);
+                mask.alpha = Mathf.Clamp01((Length - elapsed) / .45f);
+                if (game != null)
+                {
+                    // The game never stays over the screens of an aircraft that is moving off.
+                    if (aircraft.rb != null && aircraft.rb.velocity.sqrMagnitude > 225f) { enabled = false; return; }
+                    var stick = aircraft.GetInputs();
+                    game.Step(elapsed, Time.deltaTime, stick.roll, stick.pitch);
+                }
                 instruments.Tick(elapsed);
             }
             catch (Exception e) { Fail(e); }
@@ -303,6 +315,7 @@ namespace NukeOps.NX
             joints.Clear();
             instruments = null;
             live = display = null;
+            game = null;
         }
     }
 }

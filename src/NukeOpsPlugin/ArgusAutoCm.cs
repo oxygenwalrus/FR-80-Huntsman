@@ -29,8 +29,8 @@ namespace NukeOps.NX
 
         internal static void Start(ConfigFile config)
         {
-            on = config.Bind(ArgusOptions.Main, "Auto flares and jammer", false,
-                "Single player only. ARGUS drops flares against heat missiles and runs the radar jammer against radar missiles for you. The laser gets the power first. Your own button and station choice win.");
+            on = Modes.Shared(config.Bind(ArgusOptions.Main, "Auto flares and jammer", false,
+                "ARGUS drops flares against heat missiles and runs the radar jammer against radar missiles for you. The laser gets the power first. Your own button and station choice win. Online only if the host allows automation."), "autocm");
             if (instance != null) return;
             try
             {
@@ -39,7 +39,7 @@ namespace NukeOps.NX
                 stationEjectors = AccessTools.Field(station, "countermeasures");
                 stationAmmo = AccessTools.Field(station, "ammo");
                 if (stationList == null || stationEjectors == null || stationAmmo == null) throw new MissingFieldException("countermeasure stations");
-                new Harmony(Plugin.Guid + ".argus.autocm").Patch(AccessTools.Method(typeof(Aircraft), nameof(Aircraft.Countermeasures)),
+                new Harmony(Plugin.Guid + ".argus.autocm").Patch(AccessTools.Method(typeof(Aircraft), nameof(Aircraft.Countermeasures), new[] { typeof(bool), typeof(byte?) }),     // compatibility mods add a (bool, byte) one
                     prefix: new HarmonyMethod(typeof(ArgusAutoCm), nameof(BeforeCountermeasures)));
                 var host = new GameObject("NukeOps_ArgusAutoCm") { hideFlags = HideFlags.HideAndDontSave };
                 DontDestroyOnLoad(host);
@@ -65,8 +65,8 @@ namespace NukeOps.NX
 
         /// <summary>Will the automatic countermeasures beat this one? Flares held against heat, or a radar lock the jammer breaks.
         /// False when they are off: the laser then takes missiles strictly by time.</summary>
-        // NOMNOM policy 4: automatic countermeasures never run in multiplayer (the host cannot switch them off for a client).
-        static bool Allowed => on != null && on.Value && GameManager.gameState != GameState.Multiplayer;
+        // NOMNOM policy 4: automatic countermeasures online only when the host allows it (Modes.cs).
+        static bool Allowed => on != null && Modes.Read(on) && !Modes.MpBlocked;
 
         internal static bool Beats(Aircraft ac, Missile missile)
         {

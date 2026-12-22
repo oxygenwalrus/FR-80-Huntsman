@@ -39,6 +39,26 @@ namespace NukeOps.NX
             }
             return false;
         }
+        // Probe rays from the middle of the view downward: degrees down, degrees across, how far open a hit there makes it.
+        static readonly Vector3[] Probes = { new Vector3(0,0,1), new Vector3(9,0,.7f), new Vector3(18,0,.45f),
+            new Vector3(18,-25,.35f), new Vector3(18,25,.35f), new Vector3(27,0,.22f) };
+        readonly System.Collections.Generic.List<Renderer> wings = new System.Collections.Generic.List<Renderer>();
+        internal void ClearWings() => wings.Clear();
+        internal void Wing(Renderer wing) => wings.Add(wing);
+
+        bool OnWing(Vector3 from, Vector3 dir)
+        {
+            foreach (var wing in wings)
+            {
+                if (wing == null || !wing.enabled || !wing.gameObject.activeInHierarchy) continue;
+                var local = wing.transform.worldToLocalMatrix;
+                var bounds = wing.localBounds;
+                var origin = local.MultiplyPoint3x4(from);
+                if (!bounds.Contains(origin) && bounds.IntersectRay(new Ray(origin, local.MultiplyVector(dir)))) return true;
+            }
+            return false;
+        }
+
         internal float Opening(Camera cam,Vector3 gaze)
         {
             if (renderer==null || !renderer.enabled || !renderer.gameObject.activeInHierarchy ||
@@ -46,11 +66,19 @@ namespace NukeOps.NX
                 return ArgusAperture.Opening(gaze);
             var local=renderer.transform.worldToLocalMatrix;
             var origin=local.MultiplyPoint3x4(cam.transform.position);
-            var ray=local.MultiplyVector(cam.transform.forward);
-            if (Hit(origin,ray,vertices,faces)) return 1;
-            // The coaming can occlude the forward edge of the liner. Let the
-            // per-pixel shell mask handle that area during a downward scan.
-            return gaze.z>.5f ? ArgusAperture.Opening(gaze) : 0;
+            bool ahead=gaze.z>.5f;
+            // The coaming can occlude the forward edge of the liner: keep the elevation curve there.
+            float best=ahead ? ArgusAperture.Opening(gaze) : 0;
+            // Level flight stays solid: looking ahead, the probes below the middle only count as the head tips down.
+            float lead=ahead ? Mathf.InverseLerp(-.02f,.3f,-gaze.y) : 1;
+            for (int i=0;i<Probes.Length;i++)
+            {
+                float weight=i==0 ? 1 : Probes[i].z*lead;
+                if (weight<=best) continue;
+                var dir=Quaternion.AngleAxis(Probes[i].y,cam.transform.up)*(Quaternion.AngleAxis(Probes[i].x,cam.transform.right)*cam.transform.forward);
+                if (Hit(origin,local.MultiplyVector(dir),vertices,faces) || (!ahead && OnWing(cam.transform.position,dir))) best=weight;
+            }
+            return best;
         }
     }
 
@@ -93,7 +121,7 @@ namespace NukeOps.NX
             clarity=Range("Optics clarity",.75f,0,1,"Local micro-sharpening and fog-piercing terrain ridge/building reconstruction.");
             windowDetail=Range("Window detail",.75f,.5f,1,"Resolution and model detail of the see-through window, which renders the outside world a second time. Lower is faster and softer; 1 is full detail.");
             plumeFlash=c.Bind(Optics,"Missile plume flash",true,"Highlight hot tracked missile plumes and draw EODAS directional launch rings through the airframe.");
-            samMask=c.Bind(Optics,"SAM threat mask",false,"Overlay terrain line-of-sight threat shading for tracked SAM emitters (exposed ground vs masked valleys).");
+            samMask=Modes.Shared(c.Bind(Optics,"SAM threat mask",false,"Overlay terrain line-of-sight threat shading for tracked SAM emitters (exposed ground vs masked valleys)."), "sammask");
             synthDeck=c.Bind(Optics,"Synthetic deck",true,"Project a synthetic carrier/runway deck outline through fog, night and the cockpit floor in LDG mode.");
             settingsKey=c.Bind(Optics,"Visor settings",KeyCode.F9,"Open or close the cockpit settings page. Arrows edit, Enter changes page.");
             brightness=Range("Night gain",1,.5f,2,"Brightness of night imagery.");
@@ -112,7 +140,7 @@ namespace NukeOps.NX
         internal static float WindowDetail => windowDetail==null ? .75f : windowDetail.Value;
         internal static float Clarity => clarity==null ? .75f : clarity.Value;
         internal static bool PlumeFlash => plumeFlash==null || plumeFlash.Value;
-        internal static bool SamMask => samMask!=null && samMask.Value;
+        internal static bool SamMask => samMask!=null && Modes.Read(samMask);
         internal static bool SynthDeck => synthDeck==null || synthDeck.Value;
         internal static int PaletteMode => colour==null ? 0 : colour.Value switch
         {

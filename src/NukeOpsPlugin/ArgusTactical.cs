@@ -49,6 +49,7 @@ namespace NukeOps.NX
         internal bool Positioned, Observed, HadesMasked, BearingKnown;
         internal bool HadesInReach, HadesLasing;    // a missile: inside the laser's limits with line of sight; the one it is on now
         internal float HadesRoll;                   // HadesMasked: the roll (+ right) that puts it in the arc
+        internal float HadesRollFar;                // HadesMasked: the roll at which the arc is left again
         internal int HadesTurn;                     // no roll works but a turn in time does: +1 right, -1 left
         internal bool IsMissile => Unit is Missile;
     }
@@ -58,7 +59,7 @@ namespace NukeOps.NX
         internal int Count;
         internal TalosHadesStatus Hades;
         internal TalosThreat Emitter, Isolated, Masked, Engaged;
-        internal float UnmaskRoll, NotchLeft, NotchRight, PreferredNotch;
+        internal float UnmaskRoll, UnmaskFar, NotchLeft, NotchRight, PreferredNotch;
         internal bool Isolation, Manual, Notch;
         internal bool HadesHasIt;           // the radar missile that would be notched is the laser's: keep the nose on it
         internal int Turn;                  // turn this way to bring the laser onto the nearest missile it cannot reach by rolling
@@ -127,7 +128,7 @@ namespace NukeOps.NX
 
         static void ConfigureTactics(ConfigFile config)
         {
-            autoIsolation = config.Bind(Section, "Auto Threat Isolation", false, "Dim clutter around a tracking or guiding emitter.");
+            autoIsolation = Modes.Shared(config.Bind(Section, "Auto Threat Isolation", false, "Dim clutter around a tracking or guiding emitter."), "isolate");
             ReticlePriority = config.Bind(Section, "Reticle Emitter Priority", true, "Favor an isolated emitter in the manual lock reticle.");
             focus = config.Bind(Section, "Threat Isolation Focus Key", KeyCode.None, "Toggle focus on a known emitter.");
             designate = config.Bind(Section, "WSO Quick-Designate Key", KeyCode.None, "Designate an observed emitter in single player.");
@@ -339,7 +340,7 @@ namespace NukeOps.NX
                 && Refresh(ref anchor, origin);
             var chosen = pinned ? anchor : emitter;
             bool validAnchor = chosen.Unit != null && (isolation.Manual || tracked);
-            next.Isolation = isolation.Update(autoIsolation.Value, tracked, chosen.Unit != null, now, settings.isolation_hold_s);
+            next.Isolation = isolation.Update(Modes.Read(autoIsolation), tracked, chosen.Unit != null, now, settings.isolation_hold_s);
             if (next.Isolation && validAnchor) anchor = chosen;
             if (next.Isolation)
             {
@@ -471,6 +472,7 @@ namespace NukeOps.NX
                         var body = aircraft.transform.InverseTransformDirection(delta);
                         item.HadesMasked = time > TalosRules.RollLeast && time < float.PositiveInfinity
                             && HadesRules.RollToBear(body.x, body.y, body.z, driver.Cfg.limits, out item.HadesRoll) && item.HadesRoll != 0f;
+                        if (item.HadesMasked) item.HadesRollFar = HadesRules.RollFar(body.x, body.y, body.z, driver.Cfg.limits, item.HadesRoll);
                         if (!item.HadesMasked) item.HadesTurn = HadesRules.TurnToBear(body.x, body.y, body.z, driver.Cfg.limits, time);
                         if (item.HadesTurn != 0 && time < turnTime) { turnTime = time; next.Turn = item.HadesTurn; }
                     }
@@ -495,7 +497,7 @@ namespace NukeOps.NX
                 }
             }
             next.Hades = TalosRules.HadesStatus(on, ready, next.Engaged.Unit != null, next.Masked.Unit != null, first);
-            if (next.Hades == TalosHadesStatus.Masked) next.UnmaskRoll = next.Masked.HadesRoll;
+            if (next.Hades == TalosHadesStatus.Masked) { next.UnmaskRoll = next.Masked.HadesRoll; next.UnmaskFar = next.Masked.HadesRollFar; }
             return radarMissile;
         }
 

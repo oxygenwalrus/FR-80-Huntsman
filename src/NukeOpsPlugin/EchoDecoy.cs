@@ -6,10 +6,10 @@ using UnityEngine;
 
 namespace NukeOps.NX
 {
-    // ECHO Towed Active Radar Decoy runtime driver (single player only, gated by paired bay geometry or NXECHO).
+    // ECHO Towed Active Radar Decoy runtime driver (gated by paired bay geometry or NXECHO).
     // Mirrors HadesDefence.cs conventions:
     //   - zero effect on nx, taipan, vanilla aircraft, or any Huntsman without paired bays or the NXECHO marker
-    //   - NOMNOM Policy 4: strictly off in GameState.Multiplayer (EchoDecoyRules.AutoAllowed)
+    //   - NOMNOM Policy 4: off in multiplayer unless the host runs the mod and allows automation (Modes.MpBlocked, EchoDecoyRules.AutoAllowed)
     //   - zero heap allocations in FixedUpdate / seeker postfixes
     //   - fail-open exception guards: on error, logs once and cleanly disables for that aircraft
     //
@@ -22,7 +22,7 @@ namespace NukeOps.NX
     {
         internal const string Section = "ECHO Towed Decoy";
         internal const string Key = "Automatic towed decoy";
-        internal const string Description = "Automatically deploys an aft ventral towed active radar decoy against incoming ARH/SARH missiles (angle-dependent; never affects IR/ARM). Single player only: never runs in multiplayer.";
+        internal const string Description = "Automatically deploys an aft ventral towed active radar decoy against incoming ARH/SARH missiles (angle-dependent; never affects IR/ARM). Online only if the host allows automation.";
         internal const string MarkerName = "NXECHO";
 
         internal static readonly Dictionary<Aircraft, EchoDecoyDriver> ByAircraft = new Dictionary<Aircraft, EchoDecoyDriver>();
@@ -34,11 +34,12 @@ namespace NukeOps.NX
         static AccessTools.FieldRef<ARHSeeker, float> arhJamTolerance;
         static AccessTools.FieldRef<SARHSeeker, float> sarhJamTolerance;
         static bool settingOn = true, installed;
+        internal static BepInEx.Configuration.ConfigEntry<bool> Setting;
 
         internal static bool Multiplayer => GameManager.gameState == GameState.Multiplayer;
         internal static BepInEx.Configuration.ConfigEntry<KeyCode> ManualKey;
-        internal static bool On => installed && !Multiplayer;
-        internal static bool Automatic => installed && EchoDecoyRules.AutoAllowed(settingOn, Multiplayer);
+        internal static bool On => installed && !Modes.Vanilla && !Modes.MpBlocked;
+        internal static bool Automatic => installed && !Modes.Vanilla && EchoDecoyRules.AutoAllowed(Setting != null ? Modes.Read(Setting) : settingOn, Modes.MpBlocked);
 
         internal static void SetEnabled(bool enabled)
         {
@@ -93,7 +94,7 @@ namespace NukeOps.NX
                     var c = ac.transform.GetChild(i);
                     if (c.name == MarkerName) { marker = c; break; }
                 }
-                if (!installed || Multiplayer || ac.GetComponent<EchoDecoyDriver>() != null) return;
+                if (!installed || Modes.Vanilla || Modes.MpBlocked || ac.GetComponent<EchoDecoyDriver>() != null) return;
                 // The 0.35 prefab ships two static bays without the optional tuning marker.
                 if(marker==null && (!EchoDecoyDriver.FindChild(ac.transform,"CMDOOR_Echo_1_L") ||
                     !EchoDecoyDriver.FindChild(ac.transform,"CMDOOR_Echo_1_R")))return;
@@ -315,6 +316,7 @@ namespace NukeOps.NX
         internal string Status {
             get {
                 if(!IsTowed) return Time.time<EndUntil ? (Hit?"ECHO  HIT":"ECHO  CUT") : null;
+                if(Proxy) return State==EchoState.Deploying ? "ECHO  PAYOUT" : "ECHO  OUT";
                 int held=Held;
                 if(held>0) {
                     int total=Mathf.Max(held,Closing);
@@ -372,6 +374,38 @@ namespace NukeOps.NX
             return (x & 0x00FFFFFFu) / 16777215f;
         }
 
+        bool Mine => Aircraft && Aircraft.LocalSim && GameManager.IsLocalAircraft(Aircraft);
+        bool Served => HostDefence.Served(Aircraft);                 // on the host, another player's aircraft
+        bool Proxy => Mine && GameManager.gameState == GameState.Multiplayer && !Aircraft.IsServer;   // we joined
+
+        // A served aircraft's body is moved by the network, so its speed is measured from where it is.
+        Vector3 tracked, trackedAt;
+        bool hasTracked;
+        void Track(float dt)
+        {
+            if (!Served || dt <= 0f) { hasTracked = false; return; }
+            var at = Aircraft.GlobalPosition().AsVector3();
+            if (hasTracked) tracked = Vector3.Lerp(tracked, (at - trackedAt) / dt, .2f);
+            else tracked = Aircraft.rb ? Aircraft.rb.velocity : Vector3.zero;
+            trackedAt = at; hasTracked = true;
+        }
+        Vector3 Speed(Vector3 point) => Served ? tracked : Aircraft.rb.GetPointVelocity(point);
+
+        // One short press of the stock countermeasure button on the TOW station: the game carries it to the host.
+        System.Collections.IEnumerator PressForHost()
+        {
+            var cm = Aircraft.countermeasureManager;
+            int station = EchoStation.IndexIn(cm);
+            if (station < 0) yield break;
+            byte? before = cm.activeIndex;
+            Aircraft.Countermeasures(true, (byte)station);
+            yield return new WaitForSeconds(.15f);
+            if (!Aircraft) yield break;
+            Aircraft.Countermeasures(false, (byte)station);
+            yield return new WaitForSeconds(.25f);
+            if (Aircraft && before.HasValue) Aircraft.Countermeasures(false, before);
+        }
+
         internal bool AutoReady => !PilotCut && EchoDecoy.Automatic && Ready;
         bool triedStation;
         internal void DeployManual()
@@ -381,8 +415,7 @@ namespace NukeOps.NX
 
         void Update()
         {
-            if (!triedStation && EchoDecoy.On && Aircraft && Aircraft.LocalSim &&
-                GameManager.IsLocalAircraft(Aircraft) && Aircraft.countermeasureManager!=null &&
+            if (!triedStation && EchoDecoy.On && Aircraft && (Mine || Served) && Aircraft.countermeasureManager!=null &&
                 (anchorL || anchorR))
             {
                 triedStation=true;
@@ -418,16 +451,18 @@ namespace NukeOps.NX
 
         void Tick(float dt, float now)
         {
-            if (Aircraft == null || Aircraft.disabled || !Aircraft.LocalSim || !EchoDecoy.On)
+            if (Aircraft == null || Aircraft.disabled || !(Aircraft.LocalSim || Served) || !EchoDecoy.On)
             {
                 Cut("inactive");
                 return;
             }
 
-            if (IsTowed && (!activeAnchor || !GameManager.IsLocalAircraft(Aircraft) || !Aircraft.rb))
+            Track(dt);
+            if (IsTowed && (!activeAnchor || !(GameManager.IsLocalAircraft(Aircraft) || Served) || !Aircraft.rb))
             { Cut("station lost"); return; }
             if (!IsTowed) return;
-            if (now >= nextAssess)
+            // A joined player's copy only draws the decoy: the missiles are the host's.
+            if (!Proxy && now >= nextAssess)
             {
                 nextAssess = now + Cfg.assessIntervalS;
                 AssessThreats(now);
@@ -445,7 +480,7 @@ namespace NukeOps.NX
         {
             Closing=0;
             var mw = Aircraft.GetMissileWarningSystem();
-            var known = mw != null ? mw.knownMissiles : null;
+            IList<Missile> known = Served ? (IList<Missile>)UnityEngine.Object.FindObjectsOfType<Missile>() : mw != null ? mw.knownMissiles : null;
             if (known == null || known.Count == 0)
             {
                 ReleaseAll();
@@ -455,7 +490,7 @@ namespace NukeOps.NX
 
             Vector3 acPos = Aircraft.transform.position;
             Vector3 acFwd = Aircraft.transform.forward;
-            Vector3 acVel = Aircraft.rb != null ? Aircraft.rb.velocity : Vector3.zero;
+            Vector3 acVel = Served ? tracked : Aircraft.rb != null ? Aircraft.rb.velocity : Vector3.zero;
             float deployedRatio = Cfg.p.towLengthM > 0f ? Mathf.Clamp01(cableLenM / Cfg.p.towLengthM) : 0f;
 
             for (int i = 0; i < known.Count; i++)
@@ -510,12 +545,17 @@ namespace NukeOps.NX
         }
 
         internal bool Ready => !broken && isActiveAndEnabled && EchoDecoy.On && Aircraft && !Aircraft.disabled
-            && Aircraft.LocalSim && GameManager.IsLocalAircraft(Aircraft) && Aircraft.rb && Remaining>0
+            && (Mine || Served) && Aircraft.rb && Remaining>0
             && State==EchoState.Stowed && (anchorL || anchorR);
         internal bool RequestDeploy()
         {
             if(!Ready)return false;
-            try { DeployNext(Time.timeSinceLevelLoad); return IsTowed; }
+            try {
+                DeployNext(Time.timeSinceLevelLoad);
+                // Not already on the button: tell the host, whose copy of this aircraft deploys the decoy that counts.
+                if (IsTowed && Proxy && !Aircraft.countermeasureTrigger) StartCoroutine(PressForHost());
+                return IsTowed;
+            }
             catch(Exception e){broken=true; Cut("deployment failure"); Plugin.Log.LogWarning("ECHO: "+e.Message);return false;}
         }
 
@@ -535,7 +575,7 @@ namespace NukeOps.NX
             decoyBody=decoyObj.transform;
             var anchor=activeAnchor.position;
             var aft=(-Aircraft.transform.forward-.18f*Aircraft.transform.up).normalized;
-            line=new EchoCable(Mathf.Max(24,Cfg.cableSegments),aft,Aircraft.rb.GetPointVelocity(anchor),Cfg.p.deploySpeedMps);
+            line=new EchoCable(Mathf.Max(24,Cfg.cableSegments),aft,Speed(anchor),Cfg.p.deploySpeedMps);
             cablePts=new Vector3[line.nodes.Length];
             cableLenM=line.Paid;
             pose=Quaternion.LookRotation(-aft,Aircraft.transform.up);
@@ -565,7 +605,7 @@ namespace NukeOps.NX
         {
             if (!decoyBody || !activeAnchor || line==null)return;
             var anchor=activeAnchor.position;
-            var speed=Aircraft.rb.GetPointVelocity(anchor);
+            var speed=Speed(anchor);
             int n=line.nodes.Length-1;
             var previous=decoyPosWorld;
             line.Advance(dt,speed,Physics.gravity,Cfg.p.towLengthM,Cfg.p.deploySpeedMps);

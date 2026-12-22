@@ -13,12 +13,14 @@ public class Kestrel : MonoBehaviour
 {
     internal static BepInEx.Logging.ManualLogSource Logger;
     static void Log(object o) => Logger.LogInfo(o);
-    static bool ready; static bool wasSolo;
+    static bool ready; static GameState lastState;
+    // the donor IRM-S2's flare resistance, used against flares in multiplayer
+    internal static float FlareRejection = 1f, FlareExtra, FlareExtraFrom, FlareExtraTo = 1f;
+    internal static AnimationCurve FlareRange;
     void Start() { if (BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey("nomad.huntsman.kestrel")) { enabled = false; Logger.LogWarning("Standalone Kestrel detected. Embedded M92 disabled to prevent duplicate registration."); } }
     void Update()
     {
-        if (wasSolo && GameManager.gameState != GameState.SinglePlayer) ids.Clear();
-        wasSolo = GameManager.gameState == GameState.SinglePlayer;
+        if (GameManager.gameState != lastState) { ids.Clear(); lastState = GameManager.gameState; }
         if (!ready && Encyclopedia.Lookup != null && Encyclopedia.Lookup.ContainsKey("NukeOps_Huntsmen") && Encyclopedia.WeaponLookup != null && Encyclopedia.WeaponLookup.ContainsKey("AAM3_single_internal"))
         {
             ready = true;
@@ -140,6 +142,15 @@ public class Kestrel : MonoBehaviour
         var roles = dart.effectiveness; roles.antiAir = 1; roles.antiSurface = .6f; roles.antiMissile = .5f; dart.effectiveness = roles;
         var req = dart.targetRequirements; req.minIR = 0; req.minRadar = 0; req.minAltitude = -100; req.minAlignment = -1; dart.targetRequirements = req;
         var art = new GameObject("Dart II"); art.transform.SetParent(holder.transform, false); Art("dart", art.transform, paint);
+        var heat = donor.info.weaponPrefab.GetComponent<IRSeeker>();
+        if (heat != null)
+        {
+            float Read(string n) => (float)AccessTools.Field(typeof(IRSeeker), n).GetValue(heat);
+            FlareRejection = Read("flareRejectionBase"); FlareExtra = Read("flareRejectionExtra");
+            FlareExtraFrom = Read("extraRejectionStartTime"); FlareExtraTo = Read("extraRejectionEndTime");
+            FlareRange = (AnimationCurve)AccessTools.Field(typeof(IRSeeker), "rangeFactor").GetValue(heat);
+        }
+        else Logger.LogWarning("Kestrel: donor has no heat seeker; multiplayer flare resistance uses defaults");
         ir = Skin(donor.info.weaponPrefab, holder.transform, art);
         dart.weaponPrefab = ir;
         var pod = new GameObject(Key); pod.transform.SetParent(holder.transform, false);
@@ -180,7 +191,7 @@ public class Kestrel : MonoBehaviour
     {
         harmony.Patch(AccessTools.Method(typeof(MountedMissile), "Fire"), prefix: Hook(nameof(OpenCover)));
         var spawn = AccessTools.Method(typeof(Spawner), "SpawnMissile", new[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(Vector3), typeof(Unit), typeof(Unit) });
-        harmony.Patch(spawn, prefix: Hook(nameof(Choose)), postfix: Hook(nameof(Spawned)));
+        harmony.Patch(spawn, postfix: Hook(nameof(Spawned)));
         harmony.Patch(AccessTools.Method(typeof(DamageEffects), "BlastFrag"), prefix: Hook(nameof(Begin)), finalizer: Hook(nameof(End)));
         harmony.Patch(AccessTools.Method(typeof(Missile), "PenetrateObject"), prefix: Hook(nameof(Contact)));
         foreach (var t in typeof(Unit).Assembly.GetTypes().Where(t => typeof(IDamageable).IsAssignableFrom(t) && !t.IsAbstract && !t.IsInterface))
@@ -188,11 +199,6 @@ public class Kestrel : MonoBehaviour
                 harmony.Patch(method, prefix: Hook(nameof(Allow)));
     }
     static readonly Dictionary<PersistentID, float> ids = new Dictionary<PersistentID, float>();
-    static bool Choose(GameObject __0)
-    {
-        if (__0 != ir) return true;
-        return GameManager.gameState == GameState.SinglePlayer;
-    }
     static readonly List<KestrelLid> pending = new List<KestrelLid>();
     static void OpenCover(MountedMissile __instance, Unit __0)
     {
@@ -206,7 +212,7 @@ public class Kestrel : MonoBehaviour
     static void Spawned(GameObject __0, Unit __5, Missile __result)
     {
         if (__0 != ir || __result == null) return;
-        if (__result.rb != null) __result.rb.velocity += __result.transform.forward * LaunchKick;       // the launch charge
+        if (__result.rb != null) __result.NetworkstartingVelocity = __result.rb.velocity += __result.transform.forward * LaunchKick;       // the launch charge
         var cell = pending.FirstOrDefault(x=>x && x.owner==__5 && Time.time-x.opened<2);
         if (cell) {
             pending.Remove(cell);
@@ -220,7 +226,7 @@ public class Kestrel : MonoBehaviour
 #endif
     }
     [ThreadStatic] static bool filtered;
-    static void Begin(PersistentID __3, out bool __state) { __state = filtered; filtered = ids.TryGetValue(__3, out var expiry) && expiry >= Time.time && GameManager.gameState == GameState.SinglePlayer; }
+    static void Begin(PersistentID __3, out bool __state) { __state = filtered; filtered = ids.TryGetValue(__3, out var expiry) && expiry >= Time.time; }
     static void End(bool __state) { filtered = __state; }
     static readonly System.Reflection.FieldInfo critical = AccessTools.Field(typeof(UnitPart), "criticalPart");
     static UnitPart Pool(Unit unit) => unit.GetComponentsInChildren<UnitPart>().FirstOrDefault(p => p.parentUnit == unit && (bool)critical.GetValue(p));
@@ -241,7 +247,7 @@ public class Kestrel : MonoBehaviour
     static bool Contact(Missile __instance, IDamageable __0, ref bool __result)
     {
         if (__instance.GetWeaponInfo() != dart) return true;
-        if (GameManager.gameState == GameState.SinglePlayer && __instance.GetComponent<KestrelHit>() == null)
+        if (__instance.IsServer && __instance.GetComponent<KestrelHit>() == null)      // damage is the server's (the host's in single player)
         {
             __instance.gameObject.AddComponent<KestrelHit>();
             Chip(__0?.GetUnit(), __instance.ownerID);
@@ -413,7 +419,8 @@ public class KestrelHealth : MonoBehaviour { public float initial; }
 public class KestrelHit : MonoBehaviour { }
 
 // Dart II's hybrid optical / infrared seeker (director 2026-12-15: "a hybrid optical ir seeker with amazing tracking").
-//   in sight        = optical: the target's own position and velocity, no seeker error, and flares draw nothing off (the picture tells a flare from the target).
+//   in sight        = optical: the target's own position and velocity, no seeker error. Single player: flares draw nothing off (the picture tells a flare from the target).
+//   multiplayer     = flares can decoy it, by the IRM-S2's own rule and resistance, so another player's countermeasures work as they do against a heat missile.
 //   behind terrain  = the side's datalink track; with neither, it flies on along the last motion until it sees the target again.
 //   steering        = zero-effort miss: it turns out the miss it would have if it coasted, gravity included; surface targets are approached from above.
 public class DartSeeker : MissileSeeker
@@ -423,8 +430,34 @@ public class DartSeeker : MissileSeeker
     Vector3 velocity, previous, accel;
     bool fins, seen, surface;
     float looked = -1f;
+    Unit flaring;          // the target whose flares are listened for (multiplayer only)
+    IRSource heat, lure;
+    float dazzle;
 
     public override string GetSeekerType() => "IR";
+
+    // IRSeeker's own flare test: each flare adds dazzle (most when it lines up with the target); the lock breaks once that passes the target's apparent heat.
+    void Flared(IRSource flare)
+    {
+        if (lure != null || missile.disabled || heat?.transform == null || flare?.transform == null) return;
+        var at = heat.transform.position;
+        Vector3 toTarget = (at - transform.position).normalized;
+        float range = Kestrel.FlareRange?.Evaluate(Vector3.Distance(transform.position, at) / Mathf.Max(missile.GetWeaponInfo().targetRequirements.maxRange, 1f)) ?? 1f;
+        float aspect = Mathf.Clamp01(Vector3.Dot(-heat.transform.forward, toTarget)) * .5f + Mathf.Clamp01(Vector3.Dot(heat.transform.forward, toTarget)) * 2f;
+        var level = NetworkSceneSingleton<LevelInfo>.i;
+        float glare = Mathf.Clamp01(Mathf.Clamp01(Vector3.Dot(toTarget, -level.sun.transform.forward)) * (1f - level.GetCloudOcclusion(transform.position)) * level.sun.color.b) * 2f;
+        float rejection = Mathf.Lerp(Kestrel.FlareRejection, Kestrel.FlareRejection + Kestrel.FlareExtra, Mathf.InverseLerp(Kestrel.FlareExtraFrom, Kestrel.FlareExtraTo, missile.timeSinceSpawn));
+        float lineUp = Mathf.Clamp01(1f - Mathf.Abs(Vector3.Dot(toTarget, (at - flare.transform.position).normalized)));
+        dazzle += (1f + lineUp) / Mathf.Max(rejection, .01f);
+        if (dazzle <= heat.intensity * (1f + aspect) / Mathf.Max(range + glare, .01f)) return;
+        lure = flare;
+        StopListening();
+        aim = null; targetUnit = null; velocity = accel = Vector3.zero;
+        missile.SetTarget(null);
+    }
+
+    void StopListening() { if (flaring != null) flaring.onAddIRSource -= Flared; flaring = null; }
+    void OnDestroy() => StopListening();
 
     public override void Initialize(Unit target, GlobalPosition aimpoint)
     {
@@ -441,6 +474,7 @@ public class DartSeeker : MissileSeeker
             aim = part != null ? part : target.transform;
             if (target.rb != null) velocity = previous = target.rb.velocity;
             if (!surface) missile.SetProxyFuse(aim, target.rb);      // a surface target is struck, not burst beside
+            if (GameManager.gameState == GameState.Multiplayer && !surface && (heat = target.GetIRSource()) != null) { flaring = target; target.onAddIRSource += Flared; }
         }
         missile.SetAimpoint(known, velocity);
         this.StartSlowUpdateDelayed(.5f, SlowChecks);
@@ -461,6 +495,7 @@ public class DartSeeker : MissileSeeker
         if (!fins && missile.timeSinceSpawn > .08f) { missile.DeployFins(); fins = true; }
         float dt = Time.fixedDeltaTime;
         var target = targetUnit;
+        if (lure != null && lure.transform != null) known = lure.transform.position.ToGlobalPosition();      // decoyed: it follows the flare
         if (target != null && !target.disabled && aim != null)
         {
             if (Time.timeSinceLevelLoad - looked > .1f)

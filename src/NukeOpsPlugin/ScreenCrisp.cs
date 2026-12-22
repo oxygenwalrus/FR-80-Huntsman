@@ -54,7 +54,7 @@ namespace NukeOps.NX
                 if (tacScreen == null || tacScreen.GetComponent<ScreenCrisp>() != null) return;
                 if (own != null && own.name == "NxHuntsmen" && aircraft is Aircraft pilotAircraft
 #if NXF_ARGUS
-                    && Plugin.StartupChecks != null && Plugin.StartupChecks.Value
+                    && Plugin.StartupChecks != null && Plugin.StartupChecks.Value && !Modes.Vanilla
 #endif
                     )
                     HuntsmenStartup.Attach(own, pilotAircraft);

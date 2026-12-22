@@ -31,7 +31,7 @@ namespace NukeOps.NX
         internal const string Description = "The railgun pod's own aiming symbology on the HUD while a railgun round is selected and the pod is out: the RAIL TRACK gate ring, the gimbal's travel, the rails pipper, the target's SOLVE / TRK / COAST / LOST ring, the hold bar and a status line. Untick to keep only the stock HUD and the RAIL TRACK text on the weapon line; takes effect at once.";
 
         internal static ConfigEntry<bool> Setting;
-        internal static bool On => Setting == null || Setting.Value;
+        internal static bool On => !Modes.Vanilla && (Setting == null || Setting.Value);
         static FieldInfo ticksField;
 
         internal static void Apply(Harmony harmony, ConfigFile config)

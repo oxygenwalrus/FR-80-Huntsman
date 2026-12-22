@@ -56,7 +56,7 @@ namespace NukeOps.NX
             if(source && source.font)
             {
                 t.font=source.font;
-                if(source.fontSharedMaterial) t.fontSharedMaterial=source.fontSharedMaterial;
+                if(source.fontSharedMaterial) t.fontSharedMaterial=ArgusHmdLook.TextMaterial(source.fontSharedMaterial);
                 t.fontStyle=source.fontStyle;
                 t.characterSpacing=source.characterSpacing;
                 t.fontWeight=source.fontWeight;

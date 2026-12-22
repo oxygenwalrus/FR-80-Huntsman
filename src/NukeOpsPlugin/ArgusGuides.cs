@@ -5,7 +5,7 @@ namespace NukeOps.NX
     // 3D guidance geometry for the visor, in scene coordinates (y up). Pure maths: ArgusHmd projects the points through the
     // head camera, so the cues sit in the world and move with the sky as the pilot turns, rolls or looks around.
     //  - Notch track: a row of gates along a level 4 G turn from the aircraft onto the notch heading, then straight along it.
-    //  - Roll guide: the wing line to roll to (Hades unmasked), a world-fixed bar ahead of the nose that the aircraft's own
+    //  - Roll guide: the wing line to roll to before a break turn, a world-fixed bar ahead of the nose that the aircraft's own
     //    wing line meets as the pilot rolls.
     internal static class ArgusGuides
     {

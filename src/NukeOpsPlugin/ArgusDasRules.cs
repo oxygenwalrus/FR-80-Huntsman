@@ -49,6 +49,11 @@ namespace NukeOps.NX
         // per-frame render texture changes during a continuous zoom.
         internal static float Crop(float tangent,float limit)
             => (float)Math.Min(1,Math.Ceiling(8*(limit/Math.Max(.001f,tangent)+.01))/8);
+        // Does a full-screen pass see the picture upside down against the viewport (0 at the bottom)? The quad already
+        // follows graphicsUVStartsAtTop, so only a target whose projection disagrees with that needs turning.
+        internal static bool Upturned(bool projectionFlip,bool uvStartsAtTop) => projectionFlip!=uvStartsAtTop;
+        // Half the runway's own width; the old guess when the game gives none.
+        internal static float DeckHalfWidth(float width,float length) => width>4 && width<200 ? width*.5f : length<450 ? 18 : 22;
         internal static float Signal(float damage) => 1-Smooth((damage-.18f)/.67f);
 
         // Lose the periphery before the central view. No periodic full-screen flashing.

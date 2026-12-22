@@ -195,7 +195,8 @@ namespace NukeOps.NX
             try
             {
                 var set = AccessTools.Method(typeof(WeaponSelector), "SetInteractable");
-                var vet = AccessTools.Method(typeof(WeaponChecker), "VetLoadout");
+                // by parameter count: compatibility mods add a second, empty VetLoadout for old mods
+                var vet = System.Linq.Enumerable.FirstOrDefault(AccessTools.GetDeclaredMethods(typeof(WeaponChecker)), m => m.Name == "VetLoadout" && m.GetParameters().Length == 6);
                 if (set == null || vet == null) { Plugin.Log.LogError("Aft-CG limit: WeaponSelector.SetInteractable / WeaponChecker.VetLoadout not found in this game version; off"); AftLimit.Broken = true; return; }
                 foreach (var f in new[] { "aircraft", "hardpointSet", "dropdown", "dropdownOptions" })
                     if (AccessTools.Field(typeof(WeaponSelector), f) == null) { Plugin.Log.LogError($"Aft-CG limit: WeaponSelector.{f} not found in this game version; off"); AftLimit.Broken = true; return; }
