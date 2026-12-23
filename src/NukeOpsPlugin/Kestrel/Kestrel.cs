@@ -14,7 +14,7 @@ public class Kestrel : MonoBehaviour
     internal static BepInEx.Logging.ManualLogSource Logger;
     static void Log(object o) => Logger.LogInfo(o);
     static bool ready; static GameState lastState;
-    // the donor IRM-S2's flare resistance, used against flares in multiplayer
+    // the donor IRM-S2's flare resistance, used against flares
     internal static float FlareRejection = 1f, FlareExtra, FlareExtraFrom, FlareExtraTo = 1f;
     internal static AnimationCurve FlareRange;
     void Start() { if (BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey("nomad.huntsman.kestrel")) { enabled = false; Logger.LogWarning("Standalone Kestrel detected. Embedded M92 disabled to prevent duplicate registration."); } }
@@ -35,6 +35,11 @@ public class Kestrel : MonoBehaviour
     const string DefinitionKey = "NX_DartII";
     // Dart II performance over the donor airframe (director 2026-12-15: "further improvement to tracking, speed and launch speed")
     const float Thrust = 1.8f, TurnRate = 1.7f, Torque = 1.35f, GLimit = 75f, LaunchKick = 110f, RailDelay = .12f, RailSpeed = 16f, RailLength = .8f;
+    internal const string FallbackKey = "Dart II optical fallback";
+    static BepInEx.Configuration.ConfigEntry<bool> fallback;
+    internal static bool Fallback => fallback != null && NukeOps.NX.Modes.Read(fallback) && GameManager.gameState == GameState.SinglePlayer;
+    internal static void Bind(BepInEx.Configuration.ConfigFile config) => fallback = config.Bind("M92 Kestrel", FallbackKey, false,
+        "Single player only. A Dart II that a flare drew off can find its target again by eye, if the target is ahead of it and in clear view. The target gets a new missile warning, marked Optical; more flares do not help, but terrain or getting behind the missile does. Applies to every Dart II, also those fired at you. Off (standard): a decoyed Dart II stays decoyed. Never active in multiplayer.");
     static GameObject ir;
     static WeaponInfo dart;
     static WeaponMount mount;
@@ -137,7 +142,7 @@ public class Kestrel : MonoBehaviour
         var sample = baseObj.GetComponentInChildren<MountedMissile>(true);
         var paint = baseObj.GetComponentInChildren<MeshRenderer>(true).sharedMaterial;
         dart = Instantiate(donor.info); dart.name = "NX_DartII_info"; dart.weaponName = "Dart II"; dart.shortName = "DART II";
-        dart.description = "M92 Kestrel carries 92 compact Dart II rounds in the Huntsman's main bay. Hybrid optical and infrared seeker, one round for air, surface and missile targets; flares do not draw it off a target it can see. Fast, very agile compact round. Direct hits against a fresh land vehicle: one for a tier 2 truck, two for a tier 3 IFV, APC or mobile air defence, three for a tier 4 Linebreaker, SPAAG or radar SAM. No damage to ships, buildings or tier 5 and heavier armor.";
+        dart.description = "M92 Kestrel carries 92 compact Dart II rounds in the Huntsman's main bay. Hybrid optical and infrared seeker, one round for air, surface and missile targets; flares can decoy it, and once decoyed it does not find the target again. Fast, very agile compact round. Direct hits against a fresh land vehicle: one for a tier 2 truck, two for a tier 3 IFV, APC or mobile air defence, three for a tier 4 Linebreaker, SPAAG or radar SAM. No damage to ships, buildings or tier 5 and heavier armor.";
         dart.fireInterval = .25f; dart.armorTierEffectiveness = 4; dart.blastDamage = 2.4f; dart.pierceDamage = 0;
         var roles = dart.effectiveness; roles.antiAir = 1; roles.antiSurface = .6f; roles.antiMissile = .5f; dart.effectiveness = roles;
         var req = dart.targetRequirements; req.minIR = 0; req.minRadar = 0; req.minAltitude = -100; req.minAlignment = -1; dart.targetRequirements = req;
@@ -150,7 +155,7 @@ public class Kestrel : MonoBehaviour
             FlareExtraFrom = Read("extraRejectionStartTime"); FlareExtraTo = Read("extraRejectionEndTime");
             FlareRange = (AnimationCurve)AccessTools.Field(typeof(IRSeeker), "rangeFactor").GetValue(heat);
         }
-        else Logger.LogWarning("Kestrel: donor has no heat seeker; multiplayer flare resistance uses defaults");
+        else Logger.LogWarning("Kestrel: donor has no heat seeker; flare resistance uses defaults");
         ir = Skin(donor.info.weaponPrefab, holder.transform, art);
         dart.weaponPrefab = ir;
         var pod = new GameObject(Key); pod.transform.SetParent(holder.transform, false);
@@ -340,6 +345,7 @@ public class DartReveal : MonoBehaviour
     // Only the skin rides the tube. The live missile is already moving at spawn.
     const float Ignition = .322f, CatchUp = .46f, Handoff = Ignition + CatchUp;
     const float FadeEnd = Handoff + .11f;
+    const float Length = 0.63f, Leave = .105f, Speed = 17f;      // the whole round lies inside the pod (Kestrel084/dart.py)
     KestrelLid cell;
     float start;
     static Material flareMaterial;
@@ -363,10 +369,10 @@ public class DartReveal : MonoBehaviour
             flare.receiveShadows=false;
         }
         float u=Mathf.SmoothStep(0,1,(t-Ignition)/.065f)*Mathf.SmoothStep(0,1,(FadeEnd-t)/(FadeEnd-Handoff));
-        flare.startWidth=.19f*u; flare.endWidth=.012f*u;
+        flare.startWidth=.08f*u; flare.endWidth=.005f*u;
         flare.startColor=new Color(2f,1.6f,2.6f,u);
         flare.endColor=new Color(.6f,.15f,1f,0f);
-        flare.SetPosition(1,Vector3.back*(Mathf.Lerp(1.55f,4.5f,Mathf.SmoothStep(0,1,(t-Ignition)/.18f))*u));
+        flare.SetPosition(1,Vector3.back*(Mathf.Lerp(.65f,1.9f,Mathf.SmoothStep(0,1,(t-Ignition)/.18f))*u));
     }
     Renderer[] hidden;
     Light[] glow;
@@ -409,7 +415,7 @@ public class DartReveal : MonoBehaviour
         var basis=tip.rotation*Quaternion.Euler(45,0,0);
         float roll=cell.axis.x<0?180:0;
         var facing=basis*Quaternion.AngleAxis(roll,Vector3.forward);
-        var pos=tip.position+facing*Vector3.forward*(-2.555f+Mathf.Max(0,t-.105f)*17f);
+        var pos=tip.position+facing*Vector3.forward*(-Length+Mathf.Max(0,t-Leave)*Speed);
         float mix=Mathf.SmoothStep(0,1,(t-Ignition)/CatchUp);
         transform.SetPositionAndRotation(Vector3.Lerp(pos,transform.parent.position,mix),Quaternion.Slerp(basis,transform.parent.rotation,mix)*Quaternion.AngleAxis(roll*(1-mix),Vector3.forward));
         Flash(t);
@@ -419,8 +425,10 @@ public class KestrelHealth : MonoBehaviour { public float initial; }
 public class KestrelHit : MonoBehaviour { }
 
 // Dart II's hybrid optical / infrared seeker (director 2026-12-15: "a hybrid optical ir seeker with amazing tracking").
-//   in sight        = optical: the target's own position and velocity, no seeker error. Single player: flares draw nothing off (the picture tells a flare from the target).
-//   multiplayer     = flares can decoy it, by the IRM-S2's own rule and resistance, so another player's countermeasures work as they do against a heat missile.
+//   in sight        = optical: the target's own position and velocity, no seeker error.
+//   flares          = can decoy it in every mode, by the IRM-S2's own rule and resistance; once decoyed it does not go back to the target (director 2026-12-23).
+//   optical fallback = setting, single player, off by default: after FallbackDelay it looks for the target ahead in clear view and, once, tracks it by eye: flares no longer count,
+//                     but the first look without it (terrain, or behind the missile) loses it for good. It reports itself as "Optical" from then on.
 //   behind terrain  = the side's datalink track; with neither, it flies on along the last motion until it sees the target again.
 //   steering        = zero-effort miss: it turns out the miss it would have if it coasted, gravity included; surface targets are approached from above.
 public class DartSeeker : MissileSeeker
@@ -430,11 +438,41 @@ public class DartSeeker : MissileSeeker
     Vector3 velocity, previous, accel;
     bool fins, seen, surface;
     float looked = -1f;
-    Unit flaring;          // the target whose flares are listened for (multiplayer only)
+    Unit flaring;          // the target whose flares are listened for
     IRSource heat, lure;
     float dazzle;
+    // The delay is also what keeps the warning right: the game files a warning under the seeker type and looks for ended ones every .2 s, so the type may
+    // only change after the infrared warning has gone. Never shorten it below about .5 s.
+    const float FallbackDelay = 1.5f, FindCone = 30f, KeepCone = 90f;
+    Unit former; Transform formerAim;          // the target a flare drew it off, while it may look for it again
+    float decoyedAt;
+    bool optical;
 
-    public override string GetSeekerType() => "IR";
+    public override string GetSeekerType() => optical ? "Optical" : "IR";
+
+    bool Sees(Transform t, float cone) => Vector3.Angle(t.position - transform.position, transform.forward) < cone
+        && !Physics.Linecast(transform.position, t.position + Vector3.up, out _, PhysicsLayers.StaticsMask);
+
+    void LookAgain()
+    {
+        if (former.disabled) { former = null; return; }
+        float now = Time.timeSinceLevelLoad;
+        if (now - decoyedAt < FallbackDelay || now - looked < .1f) return;
+        looked = now;
+        var part = formerAim != null ? formerAim : former.transform;
+        if (!Sees(part, FindCone)) return;
+        optical = seen = true;
+        targetUnit = former; aim = part; former = null; lure = null;
+        velocity = previous = targetUnit.rb != null ? targetUnit.rb.velocity : Vector3.zero; accel = Vector3.zero;
+        missile.SetProxyFuse(aim, targetUnit.rb);
+        missile.SetTarget(targetUnit);          // the game's own warning to the target, now of an optical missile
+    }
+
+    void LoseSight()
+    {
+        aim = null; targetUnit = null;
+        missile.SetTarget(null);
+    }
 
     // IRSeeker's own flare test: each flare adds dazzle (most when it lines up with the target); the lock breaks once that passes the target's apparent heat.
     void Flared(IRSource flare)
@@ -452,6 +490,7 @@ public class DartSeeker : MissileSeeker
         if (dazzle <= heat.intensity * (1f + aspect) / Mathf.Max(range + glare, .01f)) return;
         lure = flare;
         StopListening();
+        if (Kestrel.Fallback) { former = targetUnit; formerAim = aim; decoyedAt = Time.timeSinceLevelLoad; }
         aim = null; targetUnit = null; velocity = accel = Vector3.zero;
         missile.SetTarget(null);
     }
@@ -474,7 +513,7 @@ public class DartSeeker : MissileSeeker
             aim = part != null ? part : target.transform;
             if (target.rb != null) velocity = previous = target.rb.velocity;
             if (!surface) missile.SetProxyFuse(aim, target.rb);      // a surface target is struck, not burst beside
-            if (GameManager.gameState == GameState.Multiplayer && !surface && (heat = target.GetIRSource()) != null) { flaring = target; target.onAddIRSource += Flared; }
+            if (!surface && (heat = target.GetIRSource()) != null) { flaring = target; target.onAddIRSource += Flared; }
         }
         missile.SetAimpoint(known, velocity);
         this.StartSlowUpdateDelayed(.5f, SlowChecks);
@@ -494,6 +533,8 @@ public class DartSeeker : MissileSeeker
             missile.SetTangible(tangible: true);
         if (!fins && missile.timeSinceSpawn > .08f) { missile.DeployFins(); fins = true; }
         float dt = Time.fixedDeltaTime;
+        if (former != null) LookAgain();
+        if (optical && targetUnit != null && aim != null && Time.timeSinceLevelLoad - looked > .1f && !Sees(aim, KeepCone)) LoseSight();
         var target = targetUnit;
         if (lure != null && lure.transform != null) known = lure.transform.position.ToGlobalPosition();      // decoyed: it follows the flare
         if (target != null && !target.disabled && aim != null)

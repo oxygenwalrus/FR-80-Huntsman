@@ -27,7 +27,7 @@ namespace NukeOps.NX
             (Online, "Everyone uses my settings"), (Online, "Allow automation in multiplayer"),
             (Auto, "Auto flares and jammer"), (Auto, "Automatic DIRCM"), (Auto, "Automatic missile defence"), (Auto, "Automatic towed decoy"),
             (Big, "See-through visor"), (Big, "Shoot cue and engagement card"), (Big, "Threat markers"), (Big, "Missile defence cues"),
-            (Big, "Unit silhouettes"), (Big, "Auto Threat Isolation"), (Big, "SAM threat mask"), (Big, "RAIL TRACK"), (Big, "GIMBAL AIM"), (Big, "Long-range pulse laser"), (Big, "Task Wheel"),
+            (Big, "Unit silhouettes"), (Big, "Auto Threat Isolation"), (Big, "SAM threat mask"), (Big, "RAIL TRACK"), (Big, "GIMBAL AIM"), (Big, "Long-range pulse laser"), (Big, "Dart II optical fallback"), (Big, "Task Wheel"),
         };
 
         internal static void Apply(ConfigFile config)

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Version>0.8.0</Version>
+    <Game Condition="'$(Game)'==''">C:/Program Files (x86)/Steam/steamapps/common/Nuclear Option</Game>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(Game)/BepInEx/core/BepInEx.dll;$(Game)/BepInEx/core/0Harmony.dll" Private="false"/>
+    <Reference Include="$(Game)/NuclearOption_Data/Managed/UnityEngine.dll;$(Game)/NuclearOption_Data/Managed/UnityEngine.CoreModule.dll;$(Game)/NuclearOption_Data/Managed/Assembly-CSharp.dll;$(Game)/NuclearOption_Data/Managed/Mirage.dll;$(Game)/NuclearOption_Data/Managed/UnityEngine.ImageConversionModule.dll;$(Game)/NuclearOption_Data/Managed/UnityEngine.ParticleSystemModule.dll" Private="false"/>
+    <EmbeddedResource Include="Solstice.png" LogicalName="Solstice.png" />
+    <EmbeddedResource Include="Solstice_N.png" LogicalName="Solstice_N.png" />
+    <EmbeddedResource Include="Solstice_S.png" LogicalName="Solstice_S.png" />
+    <EmbeddedResource Include="Solstice_Icon.png" LogicalName="Solstice_Icon.png" />
+    <EmbeddedResource Include="Solstice.bin" LogicalName="Solstice.bin" />
+  </ItemGroup>
+</Project>

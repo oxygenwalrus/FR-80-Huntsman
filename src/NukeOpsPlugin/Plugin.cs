@@ -167,6 +167,7 @@ namespace NukeOps.NX
             Guard("Loading pictures", () => LoadingPictures.Apply(harmony));
             Guard("Salvo locks", () => SalvoLocks.Apply(harmony));             // a salvo keeps its own copy of the pilot's locks, every launch logged (SalvoLocks.cs)
             Guard("Huntsmen weapons", () => HuntsmenWeapons.Apply(harmony));   // Huntsman bespoke weapons (Longspear dual-mode Mach-6, Hive+12 Darts dispenser, Dart fin swap, Shrike II 2-stage separation); built only with NXF_HUNTSMEN_WEAPONS
+            Guard("Dart II setting", () => global::Kestrel.Bind(Config));
             Guard("M92 Kestrel pod", () => { global::Kestrel.Logger = Logger; gameObject.AddComponent<global::Kestrel>(); });   // adds itself to the whole bay once the game's weapon list is up
 #endif
 #if NXF_RAILGUN

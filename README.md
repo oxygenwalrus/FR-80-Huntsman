@@ -3,7 +3,7 @@
 A single-seat sixth-generation stealth fighter for **Nuclear Option**, added through the Blueprinter modding framework.
 By **Nomad**.
 
-**Version 0.5.31** (flight-test build), built for Nuclear Option 0.35 with the update of 21 December 2026. This is a pre-release. What's new: `RELEASE-NOTES-0.5.31.md`.
+**Version 0.5.33** (flight-test build), built for Nuclear Option 0.35 with the update of 21 December 2026. This is a pre-release. What's new: `RELEASE-NOTES-0.5.33.md`.
 
 ## What it adds
 
@@ -30,7 +30,7 @@ These are part of the one DLL and appear in the loadout menu; no second mod is n
 | Maul-250 | smaller Maul, more per bay |
 | Maul-P | 950 kg bunker buster |
 | Sea Wraith | stealth anti-ship and land-attack cruise missile, 150 km |
-| M92 Kestrel | whole-bay pod with 92 Dart II rounds (aircraft, incoming missiles, light vehicles) |
+| M92 Kestrel | whole-bay pod with 92 Dart II rounds (aircraft, incoming missiles, light vehicles); flares can decoy them |
 | Helios, Helios-M, Helios-N | two-stage missile; six datalink re-entry vehicles; nuclear variant |
 | Stealth Jammer Pod | low-observable jammer for the wing pylons |
 | Hades / Medusa | belly lasers, continuous or pulse fire |
@@ -46,12 +46,18 @@ Two versions of the aircraft, same features:
 
 | Download | Aircraft |
 |---|---|
-| `NukeOps_Huntsmen.zip` (0.5.31) | the standard Huntsman, without vertical tails |
-| `NukeOps_Huntsmen_with_fins.zip` (0.5.30) | with the folding tail fins; by hand only |
+| `NukeOps_Huntsmen.zip` (0.5.33) | the standard Huntsman, without vertical tails |
+| `NukeOps_Huntsmen_with_fins.zip` (0.5.32) | with the folding tail fins; by hand only |
 
 Install one or the other, never both. In multiplayer everyone should use the same one.
 
 The aircraft and its weapons are inside the DLL. Keep only one copy installed, or it registers twice. To remove it, delete the folder.
+
+### Solstice (optional, separate download)
+
+`Solstice-0.8.0.zip` adds a stealthy 1-megaton nuclear bomb for the Huntsman's Whole Bay, one per aircraft. It is a second small plugin: extract its `BepInEx` folder into the game folder.
+Turn on event content in the mission settings to see it. It is meant for single player: avoid it in multiplayer. It costs 95 million and takes a warhead from the airbase's nuclear
+stockpile. Details: `src/HuntsmanEvent/README.md`.
 
 ## Settings
 
@@ -62,6 +68,12 @@ start. Section **Hades Missiles Defence**:
 |---|---|---|
 | Automatic missile defence | **off** | The belly laser engages missiles fired at this aircraft (missiles only, no other targets). In multiplayer it stays off unless the host allows it (below). Manual use of the laser is unchanged. |
 | Long-range pulse laser | off | The pulse laser kills aircraft from up to 5 km and damages them up to 12 km. Off: it kills inside 2 km, and the damage falls off to nothing at 8 km. Online only the host's choice counts. |
+
+Section **M92 Kestrel**:
+
+| Setting | Default | What it does |
+|---|---|---|
+| Dart II optical fallback | off | Single player only. A Dart II that a flare drew off can find its target again by eye, if the target is ahead of it and in clear view. |
 
 Section **Quick switches**:
 
@@ -112,17 +124,17 @@ Section **Cockpit Screens**:
 
 ## Source
 
-`src/` is the code compiled into the DLL (a BepInEx plugin). It compiles against the files of your own game install;
+`src/NukeOpsPlugin` is the code compiled into the DLL (a BepInEx plugin); `src/HuntsmanEvent` is the Solstice add-on, complete with its model and paint. It compiles against the files of your own game install;
 nothing from the game is included. The paths are set in `src/NukeOpsPlugin/NukeOps.NX.csproj`.
 
 The aircraft bundle is not in `src/`: it is the `NukeOps_Huntsmen.nobp` resource embedded in the released DLL. With
 that file extracted:
 
 ```
-dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.5.31 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false -p:IncludeSourceRevisionInInformationalVersion=false "-p:PathMap=<full path to src\NukeOpsPlugin>=src" "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER%3BNXF_HUNTSMEN_WEAPONS%3BNXF_ARGUS%3BNXF_ECHO"
+dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.5.33 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false -p:IncludeSourceRevisionInInformationalVersion=false "-p:PathMap=<full path to src\NukeOpsPlugin>=src" "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER%3BNXF_HUNTSMEN_WEAPONS%3BNXF_ARGUS%3BNXF_ECHO"
 ```
 
-With the bundle from the 0.5.31 DLL this gives the released file, byte for byte. The version with fins is the same code with its own bundle and `-p:NxVersion=0.5.30`.
+With the bundle from the 0.5.33 DLL this gives the released file, byte for byte. The version with fins is the same code with its own bundle and `-p:NxVersion=0.5.32`.
 
 
 ## AI assistance

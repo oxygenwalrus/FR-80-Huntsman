@@ -143,6 +143,9 @@ namespace NukeOps.NX
                         s.trailing.Add(part);
 #endif
             s.liftParts = liftList.ToArray();
+            byName.TryGetValue("NX_Intake_L", out var foreL);
+            byName.TryGetValue("NX_Intake_R", out var foreR);
+            TakeoffLift.Attach(aircraft as Aircraft, foreL, foreR);
             Plugin.Log.LogInfo($"Slat schedule on {aircraft.name}: {s.slats.Length} slats (0..{MaxSlatDeg} deg, <={SpeedDeployed}..{SpeedRetracted} m/s + AoA {AoAStartDeg}..{AoAStartDeg + AoASpanDeg} deg)");
         }
 
