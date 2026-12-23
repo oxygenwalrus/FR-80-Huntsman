@@ -5,8 +5,8 @@ Copyright (c) 2026 Nomad
 This licence covers the art in this repository and in the released mod that the
 author made: the aircraft model and meshes, parts, textures and liveries, and
 cockpit and HUD artwork (model/, liveries/ and the aircraft bundle), and the
-Solstice add-on's model, paint and icon (src/HuntsmanEvent). Code is under
-LICENSE (MIT).
+Solstice bomb's model, paint and icon (src/NukeOpsPlugin/Solstice). Code is
+under LICENSE (MIT).
 
 You are free to share (copy and redistribute the material in any medium or
 format) and adapt (remix, transform and build upon it) for any purpose, even

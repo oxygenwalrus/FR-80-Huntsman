@@ -81,4 +81,11 @@
   <ItemGroup><EmbeddedResource Include="Echo.bin" LogicalName="Huntsmen.Echo.Echo.bin" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="Coat.png" LogicalName="Huntsmen.Echo.Coat.png" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="Surface.png" LogicalName="Huntsmen.Echo.Surface.png" /></ItemGroup>
+  <!-- Solstice, the 1 Mt event bomb: inside the Huntsman DLL since 0.5.34 (before that a separate add-on, HuntsmanEvent.dll). Huntsman DLL only; registered at run time. -->
+  <ItemGroup Condition="$(NxFeatures.Contains('NXF_HUNTSMEN_WEAPONS'))">
+    <EmbeddedResource Include="Solstice/*.png;Solstice/*.bin" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
+  </ItemGroup>
+  <ItemGroup Condition="!$(NxFeatures.Contains('NXF_HUNTSMEN_WEAPONS'))">
+    <Compile Remove="Solstice/**/*.cs" />
+  </ItemGroup>
 </Project>

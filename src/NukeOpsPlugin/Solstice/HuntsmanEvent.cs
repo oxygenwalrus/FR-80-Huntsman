@@ -5,7 +5,7 @@ using BepInEx;
 using HarmonyLib;
 using UnityEngine;
 
-[BepInPlugin(Id, "Huntsman Event", "0.8.0")]
+[BepInPlugin(Id, "Huntsman Event", "0.8.1")]
 [BepInDependency("com.nikkorap.blueprinter")]
 public sealed class HuntsmanEvent : BaseUnityPlugin
 {

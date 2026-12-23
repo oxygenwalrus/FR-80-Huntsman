@@ -3,7 +3,7 @@
 A single-seat sixth-generation stealth fighter for **Nuclear Option**, added through the Blueprinter modding framework.
 By **Nomad**.
 
-**Version 0.5.33** (flight-test build), built for Nuclear Option 0.35 with the update of 21 December 2026. This is a pre-release. What's new: `RELEASE-NOTES-0.5.33.md`.
+**Version 0.5.35** (flight-test build), built for Nuclear Option 0.35 with the update of 21 December 2026. This is a pre-release. What's new: `RELEASE-NOTES-0.5.35.md`.
 
 ## What it adds
 
@@ -46,18 +46,18 @@ Two versions of the aircraft, same features:
 
 | Download | Aircraft |
 |---|---|
-| `NukeOps_Huntsmen.zip` (0.5.33) | the standard Huntsman, without vertical tails |
-| `NukeOps_Huntsmen_with_fins.zip` (0.5.32) | with the folding tail fins; by hand only |
+| `NukeOps_Huntsmen.zip` (0.5.35) | the standard Huntsman, without vertical tails |
+| `NukeOps_Huntsmen_with_fins.zip` (0.5.34) | with the folding tail fins; by hand only |
 
 Install one or the other, never both. In multiplayer everyone should use the same one.
 
 The aircraft and its weapons are inside the DLL. Keep only one copy installed, or it registers twice. To remove it, delete the folder.
 
-### Solstice (optional, separate download)
+### Solstice
 
-`Solstice-0.8.0.zip` adds a stealthy 1-megaton nuclear bomb for the Huntsman's Whole Bay, one per aircraft. It is a second small plugin: extract its `BepInEx` folder into the game folder.
-Turn on event content in the mission settings to see it. It is meant for single player: avoid it in multiplayer. It costs 95 million and takes a warhead from the airbase's nuclear
-stockpile. Details: `src/HuntsmanEvent/README.md`.
+The Huntsman carries a stealthy 1-megaton nuclear bomb of its own, one per aircraft, in the Whole Bay. Turn on event content in the mission settings to see it. It costs 95 million and takes a
+warhead from the airbase's nuclear stockpile. It has not been tested online. Up to 0.5.33 it was a separate add-on: an old `BepInEx\plugins\HuntsmanEvent.dll` is ignored and can be deleted.
+Details: `src/NukeOpsPlugin/Solstice/README.md`.
 
 ## Settings
 
@@ -124,17 +124,17 @@ Section **Cockpit Screens**:
 
 ## Source
 
-`src/NukeOpsPlugin` is the code compiled into the DLL (a BepInEx plugin); `src/HuntsmanEvent` is the Solstice add-on, complete with its model and paint. It compiles against the files of your own game install;
+`src/NukeOpsPlugin` is the code compiled into the DLL (a BepInEx plugin); `src/NukeOpsPlugin/Solstice` is the Solstice bomb, complete with its model and paint. It compiles against the files of your own game install;
 nothing from the game is included. The paths are set in `src/NukeOpsPlugin/NukeOps.NX.csproj`.
 
 The aircraft bundle is not in `src/`: it is the `NukeOps_Huntsmen.nobp` resource embedded in the released DLL. With
 that file extracted:
 
 ```
-dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.5.33 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false -p:IncludeSourceRevisionInInformationalVersion=false "-p:PathMap=<full path to src\NukeOpsPlugin>=src" "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER%3BNXF_HUNTSMEN_WEAPONS%3BNXF_ARGUS%3BNXF_ECHO"
+dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.5.35 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false -p:IncludeSourceRevisionInInformationalVersion=false "-p:PathMap=<full path to src\NukeOpsPlugin>=src" "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER%3BNXF_HUNTSMEN_WEAPONS%3BNXF_ARGUS%3BNXF_ECHO"
 ```
 
-With the bundle from the 0.5.33 DLL this gives the released file, byte for byte. The version with fins is the same code with its own bundle and `-p:NxVersion=0.5.32`.
+With the bundle from the 0.5.35 DLL this gives the released file, byte for byte. The version with fins is the same code with its own bundle and `-p:NxVersion=0.5.34`.
 
 
 ## AI assistance
