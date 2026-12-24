@@ -15,7 +15,8 @@ namespace NukeOps.NX
         {
             using(var f=Data(name))
             using(var reader=new BinaryReader(f)){
-                var map=new Texture2D(2,2,TextureFormat.RGBA32,true,linear){name="ECHO "+name,anisoLevel=4};
+                // Block-compressed by LoadImage: a quarter of the graphics memory.
+                var map=new Texture2D(4,4,TextureFormat.DXT5,true,linear){name="ECHO "+name,anisoLevel=4};
                 if(!ImageConversion.LoadImage(map,reader.ReadBytes((int)f.Length),true))throw new InvalidDataException(name);
                 return map;
             }

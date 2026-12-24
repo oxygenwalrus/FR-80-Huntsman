@@ -247,7 +247,7 @@ namespace NukeOps.NX
                 var ind = UnityEngine.Object.FindObjectOfType<WeaponIndicator>();
                 if (ind != null && indAmmoField != null && indAmmoField.GetValue(ind) is Text t && t.font != null) return t.font;      // the stock weapon line's own font
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("AIM HUD: stock font", e); }
             foreach (var n in new[] { "LegacyRuntime.ttf", "Arial.ttf" }) { try { var f = Resources.GetBuiltinResource<Font>(n); if (f != null) return f; } catch (Exception) { } }
             return null;
         }

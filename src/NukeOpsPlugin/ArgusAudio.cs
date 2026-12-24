@@ -291,6 +291,7 @@ namespace NukeOps.NX
         AudioSource ui, alert, horn;
         AoADisplay gauge;
         float pauseUntil, checkHorn;
+        GaugeSearch gaugeSearch;
         TalosBus audioOwner;
         bool NativeBusy()
         {
@@ -307,7 +308,7 @@ namespace NukeOps.NX
             if (now >= checkHorn)
             {
                 checkHorn = now + 1;
-                if (gauge == null) gauge = FindObjectOfType<AoADisplay>();
+                if (gauge == null) gauge = stallApp != null ? stallApp : gaugeSearch.Due(now) ? FindObjectOfType<AoADisplay>() : null;
                 horn = gauge == null ? null : typeof(AoADisplay).GetField("hornSource",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(gauge) as AudioSource;
             }
@@ -350,6 +351,7 @@ namespace NukeOps.NX
                 gauge = null;
                 horn = null;
                 checkHorn = 0;
+                gaugeSearch = default;
             }
             if (bus == null || bus.State.Mode == ArgusMode.Standby || on == null || !on.Value)
             {

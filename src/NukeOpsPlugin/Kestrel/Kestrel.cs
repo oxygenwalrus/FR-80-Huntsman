@@ -55,7 +55,7 @@ public class Kestrel : MonoBehaviour
         {
             using var data = typeof(Kestrel).Assembly.GetManifestResourceStream("Kestrel.Finish.png");
             using var br = new BinaryReader(data);
-            finish = new Texture2D(2, 2, TextureFormat.RGB24, true, false);
+            finish = new Texture2D(4, 4, TextureFormat.DXT5, true, false);      // block-compressed by LoadImage: 6 MB of graphics memory instead of 22
             if (!ImageConversion.LoadImage(finish, br.ReadBytes((int)data.Length), true)) throw new InvalidDataException("Pod finish could not load");
             finish.name = "Kestrel enamel"; finish.wrapMode = TextureWrapMode.Clamp; finish.anisoLevel = 4;
         }
@@ -164,6 +164,7 @@ public class Kestrel : MonoBehaviour
         model.transform.localRotation = Quaternion.Inverse(hp.rotation) * aircraft.transform.rotation;
         model.transform.localPosition = hp.InverseTransformPoint(aircraft.transform.position);
         Art("pod", model.transform, paint);
+        var sheet = KestrelSheet.Build(model.transform, 92);
         for (int i = 1; i <= 92; i++)
         {
             string id = i.ToString("00");
@@ -176,7 +177,7 @@ public class Kestrel : MonoBehaviour
             var weapon = store.GetComponent<MountedMissile>(); weapon.info = dart;
             Set(weapon, "railDelay", RailDelay); Set(weapon, "railSpeed", RailSpeed); Set(weapon, "railLength", RailLength);   // ejected hard, as the cap clears
             var lid = cover.gameObject.AddComponent<KestrelLid>(); lid.source = weapon; lid.tip = tip.gameObject;
-            lid.Configure();
+            lid.Configure(sheet, i - 1);
         }
         mount = Instantiate(donor); mount.jsonKey = mount.name = Key; mount.mountName = "M92 Kestrel  /  92× Dart II";
         mount.prefab = pod; mount.info = dart; mount.ammo = 92; mount.emptyMass = 220; mount.emptyCost = .5f;
@@ -300,6 +301,58 @@ public class Kestrel : MonoBehaviour
 #endif
 
 }
+// The shut lids as one mesh: one draw instead of 92. A lid that opens is taken out of it and drawn by itself until it has closed again.
+public class KestrelSheet : MonoBehaviour
+{
+    public int[] from;                  // each lid's first index in the sheet, and the end
+    int[] all, some;
+    bool[] open;
+    Mesh mesh;
+    internal static KestrelSheet Build(Transform model, int count)
+    {
+        var vs = new List<Vector3>(); var ns = new List<Vector3>(); var uv = new List<Vector2>(); var ix = new List<int>();
+        var from = new int[count + 1];
+        Material paint = null;
+        for (int i = 0; i < count; i++)
+        {
+            var lid = model.Find("H" + (i + 1).ToString("00"));
+            var part = lid.GetComponent<MeshFilter>().sharedMesh;
+            paint = lid.GetComponent<MeshRenderer>().sharedMaterial;
+            int first = vs.Count;
+            foreach (var v in part.vertices) vs.Add(v + lid.localPosition);
+            ns.AddRange(part.normals); uv.AddRange(part.uv);
+            foreach (int t in part.triangles) ix.Add(first + t);
+            from[i + 1] = ix.Count;
+        }
+        var go = new GameObject("Lids"); go.transform.SetParent(model, false);
+        var mesh = new Mesh { name = "Kestrel lids" };
+        mesh.SetVertices(vs); mesh.SetNormals(ns); mesh.SetUVs(0, uv); mesh.SetTriangles(ix, 0); mesh.RecalculateBounds();
+        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = paint;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;         // 2 mm plates flush with the pod, which casts its own
+        var sheet = go.AddComponent<KestrelSheet>(); sheet.from = from;
+        return sheet;
+    }
+    internal void Show(int lid, bool shut)
+    {
+        if (!mesh)
+        {
+            mesh = GetComponent<MeshFilter>().mesh;         // this pod's own copy, from its first launch on
+            all = mesh.GetTriangles(0); some = new int[all.Length]; open = new bool[from.Length - 1];
+        }
+        if (open[lid] != shut) return;
+        open[lid] = !shut;
+        int n = 0;
+        for (int i = 0; i < open.Length; i++)
+        {
+            if (open[i]) continue;
+            Array.Copy(all, from[i], some, n, from[i + 1] - from[i]);
+            n += from[i + 1] - from[i];
+        }
+        mesh.SetTriangles(some, 0, n, 0, false);
+    }
+    void OnDestroy() { if (mesh) Destroy(mesh); }
+}
 public class KestrelLid : MonoBehaviour
 {
     public MountedMissile source;
@@ -307,8 +360,18 @@ public class KestrelLid : MonoBehaviour
     public Vector3 axis, pivot, rest;
     public float opened = -100f;
     public Unit owner;
-    public void Configure()
+    public KestrelSheet sheet;
+    public int number;
+    // At rest this lid costs nothing: it is drawn as part of the sheet, and the dart behind it cannot be seen.
+    void Rest()
     {
+        tip.SetActive(false);
+        GetComponent<Renderer>().enabled = false;
+        enabled = false;
+    }
+    public void Configure(KestrelSheet with, int index)
+    {
+        sheet = with; number = index;
         rest = transform.localPosition;
         // The cap has clipped corners. Measure consecutive perimeter edges, not vertex pairs.
         var corners = GetComponent<MeshFilter>().sharedMesh.vertices
@@ -322,14 +385,21 @@ public class KestrelLid : MonoBehaviour
             longest=d.sqrMagnitude; pivot=ring[i]; axis=d.normalized;
         }
         if(Vector3.Cross(axis,center-pivot).y>0) axis=-axis;
+        Rest();
     }
-    public void Open(Unit unit) { owner=unit; opened=Time.time; }
+    public void Open(Unit unit)
+    {
+        owner=unit; opened=Time.time;
+        GetComponent<Renderer>().enabled = true;
+        sheet.Show(number, false);
+        enabled = true;
+    }
     void LateUpdate()
     {
         float age=Time.time-opened;
         bool visible=source && source.ammo>0 && age>.15f;
         if(tip.activeSelf!=visible) tip.SetActive(visible);
-        if(age>.86f && transform.localRotation==Quaternion.identity) return;
+        if(age>.86f && transform.localRotation==Quaternion.identity) { sheet.Show(number, true); Rest(); return; }
         float u=Mathf.Min(age/.115f,(.84f-age)/.2f);
         var q=Quaternion.AngleAxis(Mathf.SmoothStep(0,88,u),axis);
         transform.localRotation=q;

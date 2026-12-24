@@ -160,7 +160,7 @@ namespace NukeOps.NX
                     if (rv != null) rv.OnFixedUpdate();
                 }
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Huntsmen weapons: missile update", e); }
         }
 
         static void AfterArhSeek(ARHSeeker __instance)
@@ -174,7 +174,7 @@ namespace NukeOps.NX
                 var sc = m.GetComponent<StratosController>();
                 if (sc != null) sc.HandleSeek();
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Huntsmen weapons: Stratos seeker", e); }
         }
 
         // =========================================================================
@@ -198,7 +198,7 @@ namespace NukeOps.NX
                     rv.BindSeeker(m, __instance, target, aimpoint);
                 }
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Huntsmen weapons: seeker setup", e); }
         }
 
         static bool BeforeOpticalSeek(OpticalSeeker __instance)
@@ -218,7 +218,7 @@ namespace NukeOps.NX
                     }
                 }
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Huntsmen weapons: Helios seeker", e); }
             return true;
         }
 
@@ -241,7 +241,7 @@ namespace NukeOps.NX
                     if (rv != null) rv.HandleSeek();
                 }
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Huntsmen weapons: seeker update", e); }
         }
 
         static bool BeforeOpticalSlowChecks(OpticalSeeker __instance)
@@ -274,7 +274,7 @@ namespace NukeOps.NX
                     return false;
                 }
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Huntsmen weapons: slow checks", e); }
             return true;
         }
 
@@ -308,7 +308,7 @@ namespace NukeOps.NX
                     if (a != null && a.HandleSeek()) return false;
                 }
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Huntsmen weapons: anti-ship seeker", e); }
             return true;
         }
 
@@ -318,13 +318,13 @@ namespace NukeOps.NX
         static void AfterMissileDisappear(Missile __instance)
         {
             if (Broken) return;
-            try { StopStratosFlames(__instance); } catch (Exception) { }
+            try { StopStratosFlames(__instance); } catch (Exception e) { Quiet.Note("Huntsmen weapons: Stratos flames", e); }
         }
 
         static void AfterMissileDisabled(Missile __instance, bool newState)
         {
             if (Broken || !newState) return;
-            try { StopStratosFlames(__instance); } catch (Exception) { }
+            try { StopStratosFlames(__instance); } catch (Exception e) { Quiet.Note("Huntsmen weapons: Stratos flames", e); }
         }
 
         static void StopStratosFlames(Missile m)

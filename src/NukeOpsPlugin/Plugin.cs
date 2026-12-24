@@ -91,7 +91,13 @@ namespace NukeOps.NX
             if (NxOwn.Key == "huntsmen")
             {
                 Guard("Archangel IR migration", () => Systems056.InstallIR(harmony));
-                Guard("Flight telemetry", () => Systems056.InstallDiagnostics(harmony));
+                Guard("Flight recorder", () =>
+                {
+                    // Ten lines a second, about 15 MB an hour: for testing, not for every player.
+                    if (Config.Bind("Testing", "Flight recorder", false,
+                        "Writes the flight controls and every missile of yours to the BepInEx log, ten times a second. For test flights. Applies from the next start of the game.").Value)
+                        Systems056.InstallDiagnostics(harmony);
+                });
             }
 #if NXF_ECHO
             if (NxOwn.Key == "huntsmen") Guard("ECHO", () => {
@@ -113,6 +119,7 @@ namespace NukeOps.NX
 #endif
             Guard("LEVCON schedule", () => LevconSchedulePatch.Apply(harmony));
             Guard("Slat schedule", () => SlatSchedulePatch.Apply(harmony));
+            if (NxOwn.Key == "huntsmen") Guard("Graphics", () => HuntsmanGraphics.Apply(harmony, Config));     // what is drawn, by what can be seen (HuntsmanGraphics.cs)
             Guard("Exhaust plume", () => ExhaustPlumePatch.Apply(harmony));            // NX afterburner flame length follows the afterburner amount (ExhaustPlume.cs)
 #if NXF_ARGUS
             Guard("Startup checks setting", () => StartupChecks = Config.Bind(HuntsmenRadarMap.Section, "Startup checks", true,

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
@@ -271,9 +272,11 @@ namespace NukeOps.NX
             readonly float rake;
             readonly Vector3 lightOrigin;
             readonly float range;
-            readonly float[] wave = new float[96];
+            readonly float[] wave = new float[Waves];
+            readonly bool left;
             Mesh mesh;
             Mesh original;
+            Shape shape;
             Vector3[] rest, current;
             byte[] band;
             float nextFrame, previousLength = -1f;
@@ -282,6 +285,7 @@ namespace NukeOps.NX
             public SlotPlume(MeshFilter mf, ParticleSystem particles, bool left, Light light, Renderer glow)
             {
                 filter = mf;
+                this.left = left;
                 glowInstance = SlotGlow.Bind(glow, out previousMap);
                 fx = particles;
                 rake = left ? 0.816f : -0.816f;
@@ -289,6 +293,7 @@ namespace NukeOps.NX
                 range = light.range;
                 // The emitter is flat. Place it beyond the aftmost corner of the angled lip.
                 if (fx != null) fx.transform.localPosition = mf.transform.localPosition + Vector3.back * 0.72f;
+                Prepare();
             }
 
             public void Stop(bool clear)
@@ -310,7 +315,7 @@ namespace NukeOps.NX
                 for (int i = 0; i < rest.Length; i++)
                 {
                     float d = -rest[i].z - rake * rest[i].x;
-                    band[i] = (byte)Mathf.Clamp(Mathf.RoundToInt(d * 16f), 0, wave.Length - 1);
+                    band[i] = (byte)Mathf.Clamp(Mathf.RoundToInt(d * 16f), 0, Waves - 1);
                     // At shallow underside angles individual inlet faces cross the shader's orange
                     // threshold. Limit UV.x * red at the lip and blend back to the authored cells.
                     if (d < 2.05f && uv.Length == rest.Length && colors.Length == rest.Length && colors[i].r > 0)
@@ -426,6 +431,72 @@ namespace NukeOps.NX
             }
 
 
+            // What the flame needs per frame, worked out once per nozzle side and shared by every aircraft: the shaped mesh, and the points that
+            // move. The imported mesh has three vertices for every point (split by normal and texture) and a fifth of them never move.
+            const int Waves = 96;
+            sealed class Shape
+            {
+                public Mesh Mesh;
+                public Vector3[] Rest;              // every vertex, at rest
+                public int[] Vertex, Point;         // a moving vertex and the point it sits on
+                public float[] X, Y, D, T, Tail;    // per point: position, distance behind the slot, share of the wave, share of the stretch
+                public byte[] Band;
+            }
+            static readonly Dictionary<Mesh, Shape> shapes = new Dictionary<Mesh, Shape>();
+            static Vector3[] moved = new Vector3[0];
+
+            // Done when the aircraft is made, so the first afterburner light does not stall the game.
+            void Prepare()
+            {
+                original = filter.sharedMesh;
+                if (shapes.TryGetValue(original, out shape) && shape.Mesh != null) return;
+                mesh = UnityEngine.Object.Instantiate(original);
+                mesh.name = original.name + " shaped";
+                mesh.hideFlags = HideFlags.DontUnloadUnusedAsset;
+                rest = mesh.vertices;
+                band = new byte[rest.Length];
+                ShapeVolume();
+                current = (Vector3[])rest.Clone();
+                ExtendToGlow();
+                mesh.bounds = new Bounds(new Vector3(0f, 0f, -2.7f), new Vector3(2.4f, 0.8f, 8.0f));
+                shape = Points();
+                shapes[original] = shape;
+                mesh = null; rest = null; current = null; band = null;
+            }
+
+            Shape Points()
+            {
+                var index = new Dictionary<Vector3, int>(rest.Length / 2);
+                var vertex = new List<int>(rest.Length);
+                var point = new List<int>(rest.Length);
+                var first = new List<int>(rest.Length / 2);
+                for (int i = 0; i < rest.Length; i++)
+                {
+                    if (-rest[i].z - rake * rest[i].x <= 0.90f) continue;       // in front of the lip: never moves
+                    if (!index.TryGetValue(rest[i], out int p)) { index.Add(rest[i], p = first.Count); first.Add(i); }
+                    vertex.Add(i);
+                    point.Add(p);
+                }
+                int n = first.Count;
+                var s = new Shape
+                {
+                    Mesh = mesh, Rest = current, Vertex = vertex.ToArray(), Point = point.ToArray(), X = new float[n], Y = new float[n],
+                    D = new float[n], T = new float[n], Tail = new float[n], Band = new byte[n]
+                };
+                for (int p = 0; p < n; p++)
+                {
+                    var v = rest[first[p]];
+                    float d = -v.z - rake * v.x;
+                    float t = Mathf.Clamp01((d - 0.90f) / 1.30f);
+                    t *= t * (3f - 2f * t);
+                    s.X[p] = v.x; s.Y[p] = v.y; s.D[p] = d; s.T[p] = t; s.Band[p] = band[first[p]];
+                    // Preserve the complete 90 cm entrance fade, shortening only the downstream plume.
+                    s.Tail[p] = d - 0.90f;
+                }
+                if (moved.Length < n) moved = new Vector3[n];
+                return s;
+            }
+
             public void Draw(Flame f, float amount, float length, float width, bool near)
             {
                 // JetNozzle writes a fresh Z scale. All deformation is in slot coordinates instead.
@@ -433,21 +504,17 @@ namespace NukeOps.NX
                 if (!f.r.isVisible) { Stop(true); return; }
                 if (mesh == null)
                 {
-                    original = filter.sharedMesh;
-                    mesh = filter.mesh;
+                    mesh = UnityEngine.Object.Instantiate(shape.Mesh);
                     mesh.MarkDynamic();
-                    rest = mesh.vertices;
-                    current = new Vector3[rest.Length];
-                    band = new byte[rest.Length];
-                    ShapeVolume();
-                    ExtendToGlow();
-                    mesh.bounds = new Bounds(new Vector3(0f, 0f, -2.7f), new Vector3(2.4f, 0.8f, 8.0f));
+                    current = (Vector3[])shape.Rest.Clone();
+                    filter.sharedMesh = mesh;
                 }
                 float time = Time.time;
                 if (time < nextFrame) return;
                 if (!near && !playing && Mathf.Abs(length - previousLength) < 0.002f) return;
                 previousLength = near ? -1f : length;
-                nextFrame = time + (near ? 1f / 30f : 1f / 8f);
+                // The two engines take turns, so one frame never pays for both.
+                nextFrame = time + (near ? 1f / 30f : 1f / 8f) * (nextFrame == 0f && !left ? 1.5f : 1f);
                 if (fx != null)
                 {
                     if (near && amount > 0.06f)
@@ -466,21 +533,20 @@ namespace NukeOps.NX
                     wave[i] = near ? amount * Mathf.Min(1f, d / 3f) * (0.032f * Mathf.Sin(phase - d * 4.8f)
                         + 0.013f * Mathf.Sin(phase * 1.61f - d * 8f)) : 0f;
                 }
-                for (int i = 0; i < rest.Length; i++)
+                var s = shape;
+                float[] xs = s.X, ys = s.Y, ds = s.D, ts = s.T, tails = s.Tail;
+                var bands = s.Band;
+                var to = moved;
+                float wider = width - 1f, longer = length - 1f;
+                for (int p = 0; p < xs.Length; p++)
                 {
-                    var v = rest[i];
-                    float d = -v.z - rake * v.x;
-                    float t = Mathf.Clamp01((d - 0.90f) / 1.30f);
-                    t *= t * (3f - 2f * t);
-                    float w = wave[band[i]] * t;
-                    float cross = 1f + (width - 1f) * t;
-                    v.x *= cross;
-                    v.y = v.y * (cross + w * 0.65f) + w * 0.24f;
-                    // Preserve the complete 90 cm entrance fade, shortening only the downstream plume.
-                    float tail = Mathf.Max(0f, d - 0.90f);
-                    v.z = -rake * v.x - d - tail * (length - 1f) - w;
-                    current[i] = v;
+                    float t = ts[p], w = wave[bands[p]] * t, cross = 1f + wider * t, x = xs[p] * cross;
+                    to[p].x = x;
+                    to[p].y = ys[p] * (cross + w * 0.65f) + w * 0.24f;
+                    to[p].z = -rake * x - ds[p] - tails[p] * longer - w;
                 }
+                int[] vertex = s.Vertex, point = s.Point;
+                for (int i = 0; i < vertex.Length; i++) current[vertex[i]] = to[point[i]];
                 mesh.SetVertices(current, 0, current.Length, UnityEngine.Rendering.MeshUpdateFlags.DontRecalculateBounds);
             }
 
@@ -512,7 +578,7 @@ namespace NukeOps.NX
         {
             var fl = flames;
             var camera = fl.Length > 0 && fl[0].slot != null ? Camera.main : null;
-            bool near = camera != null && (camera.transform.position - transform.position).sqrMagnitude < 250f * 250f;
+            bool near = camera != null && (camera.transform.position - transform.position).sqrMagnitude < HuntsmanGraphics.PlumeRange * HuntsmanGraphics.PlumeRange;
             // Subtle supersonic/high-altitude plume expansion (under-expanded exhaust at lower ambient pressure / high Mach)
             float altT = Mathf.Clamp01((transform.position.y - 6000f) / 10000f);
             float spd = body != null ? body.velocity.magnitude : 0f;

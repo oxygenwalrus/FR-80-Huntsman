@@ -240,7 +240,7 @@ namespace NukeOps.NX
                     var m = app.GetType().GetMethod("OnDestroy", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly);
                     m?.Invoke(app, null);
                 }
-                catch (Exception) { }
+                catch (Exception e) { Quiet.Note("Tac screen: clean-up of an unused gauge", e); }
             }
             apps.Clear();
         }

@@ -480,7 +480,7 @@ namespace NukeOps.NX
         {
             Closing=0;
             var mw = Aircraft.GetMissileWarningSystem();
-            IList<Missile> known = Served ? (IList<Missile>)UnityEngine.Object.FindObjectsOfType<Missile>() : mw != null ? mw.knownMissiles : null;
+            IList<Missile> known = Served ? LiveMissiles.All() : mw != null ? mw.knownMissiles : null;
             if (known == null || known.Count == 0)
             {
                 ReleaseAll();
@@ -725,11 +725,15 @@ namespace NukeOps.NX
         void ReleaseStale()
         {
             scratchRemove.Clear();
+            // The warning list only counts for the pilot of this machine: the host's copy of a joined player's aircraft may
+            // have an empty one, and testing it dropped every capture in the same pass that made it.
+            bool served = Served;
+            var mw = served ? null : Aircraft.GetMissileWarningSystem();
             for (int i = 0; i < activeCaptured.Count; i++)
             {
                 var m = activeCaptured[i];
                 if (m == null || m.disabled || m.targetID != Aircraft.persistentID ||
-                    !Aircraft.GetMissileWarningSystem().knownMissiles.Contains(m) ||
+                    (!served && (mw == null || !mw.knownMissiles.Contains(m))) ||
                     !EchoDecoyRules.IsEligibleSeeker(m.GetSeekerType()))
                     scratchRemove.Add(m);
             }

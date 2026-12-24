@@ -62,6 +62,7 @@ namespace NukeOps.NX
                 if (!TryF(p, "render.supersample", out var ssF)) return;                    // no render parameters: vanilla rendering
                 TryF(p, "render.mipmaps", out var mipF); TryF(p, "render.aniso", out var aniso); TryF(p, "render.mip_bias", out var bias); TryF(p, "render.msaa", out var msaa);
                 float ss = Mathf.RoundToInt(ssF);
+                if (HuntsmanGraphics.Light) ss = Mathf.Min(ss, 1.5f);
                 bool mips = mipF != 0f;
                 Camera cam = null;
                 foreach (var c in tacScreen.GetComponentsInChildren<Camera>(true)) if (c.targetTexture != null) { cam = c; break; }
@@ -131,7 +132,7 @@ namespace NukeOps.NX
                 if (block != null)
                     foreach (var (r, i) in glass) { if (r == null) continue; r.GetPropertyBlock(block, i); block.SetTexture(EmissionMapId, vanilla); r.SetPropertyBlock(block, i); }
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Screen crisp: putting the stock screen back", e); }
             if (rt != null) { rt.Release(); Destroy(rt); }
         }
     }

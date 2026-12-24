@@ -237,6 +237,21 @@ namespace NukeOps.NX
         SpeedGauge speedApp;
         AudioClip gameStallVoice, gameStallHorn, gameOverspeed, silent;
         float nextFind;
+        GaugeSearch stallSearch, speedSearch;
+
+        // Searching the whole scene is slow, and a HUD without the gauge never ends the search: every second at first, then ever
+        // more rarely, down to once in half a minute.
+        struct GaugeSearch
+        {
+            float next, gap;
+            internal bool Due(float now)
+            {
+                if (now < next) return false;
+                gap = Mathf.Clamp(gap * 1.6f, 1f, 30f);
+                next = now + gap;
+                return true;
+            }
+        }
 
         void GameSounds()
         {
@@ -253,8 +268,9 @@ namespace NukeOps.NX
             overspeedOf ??= AccessTools.FieldRefAccess<SpeedGauge, AudioClip>("overspeedVoice");
             overspeedAtOf ??= AccessTools.FieldRefAccess<SpeedGauge, float>("overspeedThreshold");
             if (silent == null) silent = Make("ARGUS_silent", new float[ArgusAudioRules.Rate], ArgusAudioRules.Rate);
-            if (stallApp == null && (stallApp = FindObjectOfType<AoADisplay>()) != null)
+            if (stallApp == null && (stallApp = gauge != null ? gauge : stallSearch.Due(Time.unscaledTime) ? FindObjectOfType<AoADisplay>() : null) != null)
             {
+                stallSearch = default;
                 gameStallVoice = stallVoiceOf(stallApp);
                 gameStallHorn = stallHornOf(stallApp);
             }
@@ -269,7 +285,11 @@ namespace NukeOps.NX
                     horn.clip = silent;
                 }
             }
-            if (speedApp == null && (speedApp = FindObjectOfType<SpeedGauge>()) != null) gameOverspeed = overspeedOf(speedApp);
+            if (speedApp == null && speedSearch.Due(Time.unscaledTime) && (speedApp = FindObjectOfType<SpeedGauge>()) != null)
+            {
+                speedSearch = default;
+                gameOverspeed = overspeedOf(speedApp);
+            }
             if (speedApp != null) overspeedOf(speedApp) = silent;
         }
 
@@ -289,6 +309,7 @@ namespace NukeOps.NX
             if (speedApp != null) overspeedOf(speedApp) = gameOverspeed;
             stallApp = null;
             speedApp = null;
+            stallSearch = speedSearch = default;
             nextFind = 0f;
         }
     }

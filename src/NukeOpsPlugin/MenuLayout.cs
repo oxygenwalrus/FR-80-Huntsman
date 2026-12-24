@@ -18,11 +18,12 @@ namespace NukeOps.NX
     internal static class MenuLayout
     {
         const string Quick = "1. Quick switches", Online = "2. Multiplayer (host)", Auto = "3. Automation", Big = "4. Big ARGUS and combat features",
-            Keys = "5. Keys", Audio = "6. Sounds and copilot", Picture = "7. Visor, HUD and screens";
+            Keys = "5. Keys", Audio = "6. Sounds and copilot", Picture = "7. Visor, HUD and screens", Speed = "8. Performance and testing";
 
         // Listed settings, in the order shown.
         static readonly (string Category, string Key)[] Listed =
         {
+            (Speed, HuntsmanGraphics.Key), (Speed, "Flight recorder"),
             (Quick, "I like Nuclear Option"), (Quick, "Enabled"),
             (Online, "Everyone uses my settings"), (Online, "Allow automation in multiplayer"),
             (Auto, "Auto flares and jammer"), (Auto, "Automatic DIRCM"), (Auto, "Automatic missile defence"), (Auto, "Automatic towed decoy"),
