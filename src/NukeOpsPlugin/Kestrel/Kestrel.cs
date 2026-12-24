@@ -55,7 +55,7 @@ public class Kestrel : MonoBehaviour
         {
             using var data = typeof(Kestrel).Assembly.GetManifestResourceStream("Kestrel.Finish.png");
             using var br = new BinaryReader(data);
-            finish = new Texture2D(4, 4, TextureFormat.DXT5, true, false);      // block-compressed by LoadImage: 6 MB of graphics memory instead of 22
+            finish = new Texture2D(4, 4, NukeOps.NX.HuntsmanGraphics.Light ? TextureFormat.DXT5 : TextureFormat.RGB24, true, false);      // Performance: block-compressed by LoadImage, 6 MB of graphics memory instead of 22
             if (!ImageConversion.LoadImage(finish, br.ReadBytes((int)data.Length), true)) throw new InvalidDataException("Pod finish could not load");
             finish.name = "Kestrel enamel"; finish.wrapMode = TextureWrapMode.Clamp; finish.anisoLevel = 4;
         }

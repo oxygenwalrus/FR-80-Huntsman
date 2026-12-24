@@ -9,16 +9,26 @@ namespace NukeOps.NX
 {
     // How much the Huntsman costs the graphics card and the processor to draw. One setting, "Graphics load":
     //   Original    = everything drawn all the time, as before this setting existed. Also the way to rule this file out when something looks wrong.
-    //   Balanced    = nothing taken away that can be seen: parts sealed inside the closed jet are not drawn (ClosedJet below), parts go once they are about 3 pixels small.
-    //   Performance = the same earlier, smaller cockpit-screen and loading pictures, the plain flame from 120 m.
+    //   Quality     = the same picture with less work: parts sealed inside the closed jet are not drawn (ClosedJet below), and a part goes once it is shorter than one pixel
+    //                 on this player's screen. Nothing that can be seen may be taken away here (director, 2026-12-24: no quality given up).
+    //   Performance = for weaker PCs, and it shows a little up close: parts go at about 5 pixels, small parts cast no shadow, smaller cockpit-screen, loading and
+    //                 pod pictures, the plain flame from 120 m.
     // The bundle has the whole jet (526 parts, 611 draw calls) up to about 410 m and 30 simple shapes after that, with nothing in between.
     internal static class HuntsmanGraphics
     {
-        public enum Load { Original, Balanced, Performance }
+        public enum Load { Original, Quality, Performance }
+#if NXF_LIGHT
+        const Load Usual = Load.Performance;    // the performance build, which also carries smaller textures
+#else
+        const Load Usual = Load.Quality;
+#endif
 
         internal const string Section = "Graphics", Key = "Graphics load";
-        const float Reference = 1080f;          // picture height the pixel sizes below are meant for
-        const float WeaponGone = 1.5f;          // a weapon whose longest part is this many pixels long is no longer drawn
+        // A part's longest side, in pixels, at which it is no longer drawn; and a whole weapon's.
+        static float Pixels => Light ? 5f : 1f;
+        static float WeaponPixels => Light ? 2f : .5f;
+        // Picture height those pixels are counted on: the real one (window or screen, whichever is larger), so a 4K player loses nothing either.
+        static float Lines => Light ? 1080f : Mathf.Max(1080f, Mathf.Max(Screen.height, Screen.currentResolution.height));
 
         static ConfigEntry<Load> setting;
         internal static Load Now => setting != null ? setting.Value : Load.Original;
@@ -27,9 +37,9 @@ namespace NukeOps.NX
 
         internal static void Apply(Harmony harmony, ConfigFile config)
         {
-            setting = config.Bind(Section, Key, Load.Balanced,
-                "How much the Huntsman asks of your PC. Balanced: parts you cannot see are not drawn. Performance: for weaker PCs, detail goes sooner with distance and cockpit screens are a little softer. "
-                + "Original: everything is always drawn. Detail by distance changes with your next aircraft, screens and loading pictures with the next start.");
+            setting = config.Bind(Section, Key, Usual,
+                "How much the Huntsman asks of your PC. Quality: the full picture, only parts nobody can see are left out. Performance: for weaker PCs, detail goes sooner with distance and cockpit screens are a little softer. "
+                + "Original: everything is always drawn, also what is hidden. Detail by distance changes with your next aircraft, screens and loading pictures with the next start.");
             setting.SettingChanged += (_, e) => Redo();
             harmony.Patch(AccessTools.Method(typeof(Aircraft), "Awake"), postfix: new HarmonyMethod(typeof(HuntsmanGraphics), nameof(AfterAwake)));
         }
@@ -63,7 +73,7 @@ namespace NukeOps.NX
             public string Name;
             public float Size;                  // longest side, metres
             public bool Fixed;                  // lamps, flames, cockpit, plates that close a wound: in every level
-            public bool Structure;
+            public bool Structure, Rack;
             public bool Casts;
         }
 
@@ -92,7 +102,8 @@ namespace NukeOps.NX
                     var p = new Part { Renderer = r, Name = r.name, Casts = r.shadowCastingMode == ShadowCastingMode.On };
                     bool known = Box(r, toRoot, out var box);
                     p.Size = known ? Longest(box) : 0f;
-                    p.Structure = Structure(p.Name);
+                    p.Rack = Rack(p.Name);
+                    p.Structure = p.Rack || Structure(p.Name);
                     p.Fixed = !known || !Shown(r, prefab.transform) || Starts(p.Name, "NX_Cockpit_") || p.Name.Contains("Light") || p.Name.Contains("Beacon")
                         || p.Name.EndsWith("_CAP", StringComparison.Ordinal) || p.Name.Contains("_Screen_");
                     parts.Add(p);
@@ -112,29 +123,29 @@ namespace NukeOps.NX
             foreach (var p in parts)
             {
                 if (p.Renderer == null || !p.Casts) continue;
-                // Inside the skin, or too small for its shadow to be made out: no shadow pass.
-                bool pointless = p.Structure || Starts(p.Name, "NX_Bay_") || Starts(p.Name, "NX_GearWell_") || (!p.Fixed && p.Size < .3f);
+                // Frames and pipes sit inside the skin, which casts the shadow. Bay walls, racks and small parts only stop on Performance: with the doors open theirs can be seen.
+                bool pointless = p.Structure && !p.Rack
+                    || Light && (p.Rack || Starts(p.Name, "NX_Bay_") || Starts(p.Name, "NX_GearWell_") || (!p.Fixed && p.Size < .5f));
                 p.Renderer.shadowCastingMode = on && pointless ? ShadowCastingMode.Off : ShadowCastingMode.On;
             }
             if (!on) { group.SetLODs(stock); Plugin.Log.LogInfo("Graphics: airframe detail as shipped"); return; }
 
-            // Where each level ends, as the jet's share of the picture height: about 41, 93 and 206 m at a 60 degree view (28, 62 and 132 m on Performance).
-            float[] ends = Light ? new[] { .65f, .30f, .14f } : new[] { .45f, .20f, .09f };
-            float pixels = Light ? 4.5f : 3f;
+            // Where each level ends, as the jet's share of the picture height: about 124, 206 and 308 m at a 60 degree view (28, 62 and 132 m on Performance).
+            float[] ends = Light ? new[] { .65f, .30f, .14f } : new[] { .15f, .09f, .06f };
             var levels = new List<LOD>(stock.Length + ends.Length);
             var counts = new List<int>();
             for (int i = 0; i <= ends.Length; i++)
             {
-                float smallest = i == 0 ? 0f : pixels * group.size / (Reference * ends[i - 1]);
+                float smallest = i == 0 ? 0f : Pixels * group.size / (Lines * ends[i - 1]);
                 var keep = new List<Renderer>(parts.Count);
                 foreach (var p in parts)
                 {
                     if (p.Renderer == null) continue;
-                    // The cockpit furniture as seen from outside is tiny but the heaviest part of the jet (the stick alone 22,800 triangles).
-                    float least = i > 0 && Starts(p.Name, "NX_ExtCockpit_") ? Mathf.Max(smallest, .3f) : smallest;
+                    // The cockpit furniture as seen from outside is tiny but the heaviest part of the jet (the stick alone 22,800 triangles): first to go on Performance.
+                    float least = i > 0 && Light && Starts(p.Name, "NX_ExtCockpit_") ? Mathf.Max(smallest, .3f) : smallest;
                     if (p.Fixed || (p.Size >= least && !(i > 1 && p.Structure))) keep.Add(p.Renderer);
                 }
-                float end = i < ends.Length ? ends[i] : stock[0].screenRelativeTransitionHeight * (Light ? 1.4f : 1f);
+                float end = i < ends.Length ? ends[i] : stock[0].screenRelativeTransitionHeight * (Light ? 1.6f : 1f);
                 levels.Add(new LOD(end, keep.ToArray()) { fadeTransitionWidth = stock[0].fadeTransitionWidth });
                 counts.Add(keep.Count);
             }
@@ -145,12 +156,13 @@ namespace NukeOps.NX
             var back = group.GetLODs();
             bool same = back.Length == levels.Count;
             for (int i = 0; same && i < back.Length; i++) same = (back[i].renderers?.Length ?? 0) == counts[i];
-            if (same) Plugin.Log.LogInfo($"Graphics: {Now}, airframe parts per detail level {string.Join(" / ", counts)}");
+            if (same) Plugin.Log.LogInfo($"Graphics: {Now}, airframe parts per detail level {string.Join(" / ", counts)} (for {Lines:0} lines)");
             else { group.SetLODs(stock); Plugin.Log.LogWarning("Graphics: the game did not take the new airframe detail levels; shipped ones kept"); }
         }
 
         static bool Structure(string n) => n.Contains("_PSTR") || n.Contains("_CSTR") || n.Contains("_BAYSB") || n.Contains("_TRUNNION") || Starts(n, "NX_Struct_")
-            || Starts(n, "NX_AvionicsRack_") || Starts(n, "NX_DoorArm_") || Starts(n, "NX_DoorLip_") || Starts(n, "NX_EjectorRack_") || Starts(n, "NX_LauncherRail_");
+            || Starts(n, "NX_AvionicsRack_");
+        static bool Rack(string n) => Starts(n, "NX_DoorArm_") || Starts(n, "NX_DoorLip_") || Starts(n, "NX_EjectorRack_") || Starts(n, "NX_LauncherRail_");
 
         // ---- weapons ------------------------------------------------------------------------------------------------------------------------------------
 
@@ -230,9 +242,8 @@ namespace NukeOps.NX
         {
             if (w.Group == null) return;
             w.Group.enabled = Now != Load.Original;             // switched off, the game draws every part again
-            float more = Light ? 1.6f : 1f;
-            float gone = Mathf.Min(.5f, more * WeaponGone * w.Extent / (Reference * w.Large));
-            float fins = w.Small > 0f ? Mathf.Min(.9f, more * 5f * w.Extent / (Reference * w.Small)) : 0f;
+            float gone = Mathf.Min(.5f, WeaponPixels * w.Extent / (Lines * w.Large));
+            float fins = w.Small > 0f ? Mathf.Min(.9f, Pixels * w.Extent / (Lines * w.Small)) : 0f;
             w.Group.SetLODs(fins > gone * 1.2f ? new[] { new LOD(fins, w.All), new LOD(gone, w.Big) } : new[] { new LOD(gone, w.All) });
         }
 
@@ -273,25 +284,27 @@ namespace NukeOps.NX
     //   gear and its door hardware   = while the gear is locked up;
     //   frames, pipes, boxes         = while both hold (some can be seen through the open gear wells).
     // The list of frames is measured, not guessed: every part was looked for from 360 directions outside and from the cockpit, with the flaps, slats and fins taken off and
-    // again with the laser, decoy and sensor hatches open. Those that could show more than a speck are not on it, and a part this list does not know is always drawn.
+    // again with the laser, decoy and sensor hatches open. A part is only on it if it never showed more than 1 pixel on the clean jet and 10 in those worst cases (34 m away,
+    // 1,536 lines): a dark frame behind a panel gap keeps the sky from shining through. A part this list does not know is always drawn.
     [DefaultExecutionOrder(9500)]                                // after the doors have moved
     internal sealed class ClosedJet : MonoBehaviour
     {
         // "NX_" goes in front; # stands for L and for R.
         const string Sealed =
-            "AvionicsRack_# Engine_#_CAP Engine_#_PSTR Engine_#_PSTRB Fuselage_Centre_BAYSB Fuselage_Centre_BAYSB__Engine_# " +
-            "Fuselage_Centre_BAYSB__Engine_Aft_# Fuselage_Centre_BAYSB__Wing_Root_# Fuselage_Centre_CAP Fuselage_Centre_HANG_PSTR Fuselage_Centre_HANG_PSTRB " +
-            "Fuselage_Centre_TRUNNION Fuselage_Cockpit_BAYSB Fuselage_Cockpit_TRUNNION Fuselage_Nose_CAP Fuselage_Tail_PSTRB__Engine_Aft_# " +
-            "Intake_#_PSTRB__Fuselage_Centre Intake_#_PSTRB__Fuselage_Cockpit Intake_L_CAP Intake_L_PSTR Intake_L_PSTR__Engine_L Intake_L_PSTR__Fuselage_Centre " +
-            "Slat_Inner_#_Mesh_CAP Slat_Mid_#_Mesh_CAP Slat_Outer_#_Mesh_CAP Struct_Fill_Accumulator_1_# Struct_Fill_Avionics_A_0_# Struct_Fill_Avionics_A_1_# " +
-            "Struct_Fill_Avionics_A_1_#_TRAY Struct_Fill_Avionics_A_2_# Struct_Fill_Avionics_B_0_# Struct_Fill_Avionics_B_1_# Struct_Fill_Avionics_B_1_#_TRAY " +
-            "Struct_Fill_ECS_1 Struct_Fill_ECS_1_TRAY Struct_Fill_FuelPump_1_# Struct_Fill_FuelPump_1_#_TRAY Struct_Fill_Gearbox_1_# Struct_Fill_Gearbox_1_#_TRAY " +
-            "Struct_Fill_OBOGS_1 Struct_Fill_OBOGS_1_TRAY Struct_Honey_Elevon_OuterUpper_#_Mesh Struct_Honey_Slat_Inner_#_Mesh Struct_Honey_Slat_Mid_#_Mesh " +
-            "Struct_Honey_Tiperon_#_Mesh Struct_HydEnd_rear_# Struct_HydPort_front_# Struct_HydPort_rear_# Struct_HydPort_rear_out_# Struct_Pipes_Engine_# " +
-            "Struct_Pipes_Engine_#__Fuselage_Centre Struct_Pipes_Engine_#__Intake_# Struct_Pipes_Engine_#__Wing_Root_# Struct_Pipes_Engine_Aft_#__Engine_# " +
-            "Struct_Pipes_Engine_Aft_#__Wing_Root_# Struct_Pipes_Fuselage_Centre__Engine_# Struct_Pipes_Fuselage_Centre__Fuselage_Tail Struct_Pipes_Intake_# " +
-            "Struct_Pipes_Wing_Root_# Struct_Radome Struct_WingAct_Wing_LERX_# Struct_WingAct_Wing_Mid_# Struct_WingAct_Wing_Root_# Struct_WingHyd_Wing_Mid_# " +
-            "Struct_WingHyd_Wing_Root_# Wing_LERX_#_PSTRB Wing_Root_#_CAP Wing_Root_#_PSTR Wing_Root_#_PSTRB Wing_Root_#_PSTRB__Engine_# Wing_Root_#_PSTRB__Engine_Aft_#";
+            "AvionicsRack_# Engine_#_CAP Engine_#_PSTR Fuselage_Centre_BAYSB Fuselage_Centre_BAYSB__Engine_# Fuselage_Centre_BAYSB__Engine_Aft_# " +
+            "Fuselage_Centre_BAYSB__Wing_Root_# Fuselage_Centre_HANG_PSTR Fuselage_Centre_HANG_PSTRB Fuselage_Centre_TRUNNION Fuselage_Cockpit_BAYSB " +
+            "Fuselage_Cockpit_TRUNNION Fuselage_Nose_CAP Fuselage_Tail_PSTRB__Engine_Aft_# Intake_#_PSTRB__Fuselage_Centre " +
+            "Intake_#_PSTRB__Fuselage_Cockpit Intake_L_PSTR__Engine_L Intake_L_PSTR__Fuselage_Centre Slat_Inner_R_Mesh_CAP Slat_Mid_L_Mesh_CAP " +
+            "Slat_Outer_#_Mesh_CAP Struct_Fill_Accumulator_1_# Struct_Fill_Avionics_A_0_# Struct_Fill_Avionics_A_1_# Struct_Fill_Avionics_A_1_#_TRAY " +
+            "Struct_Fill_Avionics_A_2_# Struct_Fill_Avionics_B_0_# Struct_Fill_Avionics_B_1_# Struct_Fill_Avionics_B_1_#_TRAY Struct_Fill_ECS_1 " +
+            "Struct_Fill_ECS_1_TRAY Struct_Fill_FuelPump_1_# Struct_Fill_FuelPump_1_#_TRAY Struct_Fill_Gearbox_1_# Struct_Fill_Gearbox_1_#_TRAY " +
+            "Struct_Fill_OBOGS_1 Struct_Fill_OBOGS_1_TRAY Struct_Honey_Elevon_OuterUpper_#_Mesh Struct_Honey_Slat_Inner_#_Mesh " +
+            "Struct_Honey_Slat_Mid_#_Mesh Struct_Honey_Tiperon_#_Mesh Struct_HydEnd_rear_# Struct_HydPort_front_# Struct_HydPort_rear_# " +
+            "Struct_HydPort_rear_out_# Struct_Pipes_Engine_# Struct_Pipes_Engine_#__Fuselage_Centre Struct_Pipes_Engine_#__Intake_# " +
+            "Struct_Pipes_Engine_#__Wing_Root_# Struct_Pipes_Engine_Aft_#__Engine_# Struct_Pipes_Engine_Aft_#__Wing_Root_# " +
+            "Struct_Pipes_Fuselage_Centre__Engine_# Struct_Pipes_Fuselage_Centre__Fuselage_Tail Struct_Pipes_Intake_# Struct_Pipes_Wing_Root_# " +
+            "Struct_Radome Struct_WingAct_Wing_Mid_# Struct_WingAct_Wing_Root_# Struct_WingHyd_Wing_Mid_# Struct_WingHyd_Wing_Root_# Wing_LERX_#_PSTRB " +
+            "Wing_Root_#_PSTRB Wing_Root_#_PSTRB__Engine_# Wing_Root_#_PSTRB__Engine_Aft_#";
 
         const float Settle = 1f;                // a door or leg must have been still this long
         const float FullHealth = 99.5f;
