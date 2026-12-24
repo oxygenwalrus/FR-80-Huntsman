@@ -18,12 +18,13 @@ namespace NukeOps.NX
     {
         public enum Load { Original, Quality, Performance }
 #if NXF_LIGHT
-        const Load Usual = Load.Performance;    // the performance build, which also carries smaller textures
+        // The performance build, which also carries smaller textures. A name of its own: the saved file of the normal build says "Quality" and would win over this default.
+        const Load Usual = Load.Performance;
+        internal const string Section = "Graphics", Key = "Graphics load (performance build)";
 #else
         const Load Usual = Load.Quality;
-#endif
-
         internal const string Section = "Graphics", Key = "Graphics load";
+#endif
         // A part's longest side, in pixels, at which it is no longer drawn; and a whole weapon's.
         static float Pixels => Light ? 5f : 1f;
         static float WeaponPixels => Light ? 2f : .5f;
