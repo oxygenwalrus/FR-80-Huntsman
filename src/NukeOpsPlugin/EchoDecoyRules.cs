@@ -10,16 +10,15 @@ namespace NukeOps.NX
         public float towLengthM;
         public float deploySpeedMps;
         public float sagM;
-        public float rcsMultiplier;
-        public float destroyRadiusM;
+        public float destroyRadiusM;       // a captured missile passing this close sets off its warhead on the decoy
+        public float burstRadiusM;         // a captured missile bursting by its own fuse this close destroys the decoy
         public float minTimeToGoS;
         public float maxCaptureRangeM;
-        public float headOnDeadzoneDeg;
-        public float tailFloor;
-        public float captureThreshold;
-        public float randomSpread;
-        public float recaptureHysteresis;
-        public float homeOnJamBonus;
+        public float clearanceM;           // how far from the jet the missile's new path must pass for the decoy to take it
+        public float holdClearanceM;       // ... and to keep it
+        public float captureChance;        // one roll per missile, for a stock radar seeker (jam tolerance 0.6)
+        public float jamToleranceWeight;   // chance lost per point of jam tolerance above that, gained below it
+        public float homeOnJamBonus;       // chance added for a seeker that homes on jamming
     }
 
     public enum EchoState : byte
@@ -40,31 +39,9 @@ namespace NukeOps.NX
         public static bool IsEligibleSeeker(string seekerType)
             => seekerType == "ARH" || seekerType == "SARH";
 
-        // Aspect factor for a missile arriving at angleDeg off the aircraft's nose (0 = head-on, 90 = beam, 180 = tail-on).
-        // Head-on sits inside headOnDeadzoneDeg -> 0 (the decoy trails directly behind the jet, so miss distance ~ 0).
-        // Beam peaks at 1.0 (matches the game's chaff rule 1 - |cos(theta)|).
-        // Rear quarter stays >= tailFloor because the decoy sits between the missile and the jet.
-        public static float AspectFactor(float angleOffNoseDeg, float headOnDeadzoneDeg, float tailFloor)
-        {
-            float a = Math.Abs(angleOffNoseDeg);
-            if (a > 180f) a = 360f - a;
-            if (a <= headOnDeadzoneDeg) return 0f;
-            float tf = Math.Max(0f, Math.Min(1f, tailFloor));
-            if (a <= 90f)
-            {
-                float rad = a * (float)(Math.PI / 180.0);
-                float deadRad = headOnDeadzoneDeg * (float)(Math.PI / 180.0);
-                float raw = 1f - Math.Abs((float)Math.Cos(rad));
-                float deadRaw = 1f - Math.Abs((float)Math.Cos(deadRad));
-                float denom = 1f - deadRaw;
-                return denom > 1e-5f ? Math.Max(0f, Math.Min(1f, (raw - deadRaw) / denom)) : 0f;
-            }
-            // 90..180: smooth blend from 1.0 (beam) to tailFloor (dead tail-on)
-            float t = (a - 90f) / 90f;
-            return 1f - (1f - tf) * t;
-        }
-
         // Approximate closest-approach miss distance (m) past the jet when a missile chases a decoy towed towLengthM behind.
+        // This is what decides whether the decoy can help: dead ahead the missile flies through the jet to reach it (0), at 17.5
+        // degrees off the nose it passes 30 m away, from the side and behind it never gets nearer than the decoy.
         public static float ApproxMissDistanceM(float towLengthM, float angleOffNoseDeg)
         {
             float a = Math.Abs(angleOffNoseDeg);
@@ -73,46 +50,35 @@ namespace NukeOps.NX
             return Math.Max(0f, towLengthM * (float)Math.Sin(a * Math.PI / 180.0));
         }
 
-        // Normalized capture score [0..~2] combining angle, decoy-vs-jet return advantage, home-on-jam bonus,
-        // range/time gates, and missile jam tolerance. Returns 0 whenever a hard gate blocks capture.
-        public static float CaptureScore(
-            string seekerType,
-            bool homeOnJam,
-            float angleOffNoseDeg,
-            float distanceM,
-            float timeToGoS,
-            float jamTolerance,
-            float deployedRatio,
-            in EchoParams p)
+        // The one roll a missile gets: does this seeker fall for the decoy at all? Never rolled again, so a missile that saw
+        // through it stays on the jet and one that did not can be taken by the spare as well.
+        public const float StockJamTolerance = 0.6f, MaxChance = 0.95f;
+        public static float CaptureChance(string seekerType, bool homeOnJam, float jamTolerance, in EchoParams p)
         {
             if (!IsEligibleSeeker(seekerType)) return 0f;
-            if (deployedRatio < 0.25f) return 0f; // still inside or barely past the hatch
-            if (!(distanceM >= 0f) || distanceM > p.maxCaptureRangeM) return 0f;
-            if (!(timeToGoS >= p.minTimeToGoS)) return 0f; // too late to pull the missile off line
-
-            float aspect = AspectFactor(angleOffNoseDeg, p.headOnDeadzoneDeg, p.tailFloor);
-            if (aspect <= 0f) return 0f;
-
             float jt = Math.Max(0f, Math.Min(1f, jamTolerance));
-            float resist = 1f - 0.42f * jt;
-            // Smooth advantage term from decoy RCS multiplier (diminishing returns past ~6x)
-            float power = p.rcsMultiplier / (p.rcsMultiplier + 2.0f);
-            float hoj = (seekerType == "ARH" && homeOnJam) ? p.homeOnJamBonus : 1f;
-            float cableFactor = Math.Max(0f, Math.Min(1f, deployedRatio));
-            return aspect * power * resist * hoj * cableFactor;
+            float chance = p.captureChance + p.jamToleranceWeight * (StockJamTolerance - jt);
+            if (seekerType == "ARH" && homeOnJam) chance += p.homeOnJamBonus;
+            return Math.Max(0f, Math.Min(MaxChance, chance));
         }
 
-        // Decide whether a missile is captured (or remains captured with hysteresis).
-        // roll01 in [0, 1] supplies the optional small random spread around captureThreshold.
-        public static bool ShouldCapture(float score, bool alreadyCaptured, float roll01, in EchoParams p)
+        // Can the decoy pull this missile clear of the jet from here? clearanceM is ApproxMissDistanceM for where the decoy is now,
+        // so it also covers the pay-out. Minimum time governs acquisition, not an established capture.
+        public static bool InReach(bool held, float clearanceM, float distanceM, float timeToGoS, in EchoParams p)
         {
-            if (score <= 0f) return false;
-            // Acquisition varies per check. A held track only drops for a real
-            // change in geometry or signal, never because of another random roll.
-            if (alreadyCaptured) return score >= p.captureThreshold - p.recaptureHysteresis;
-            float r = Math.Max(0f, Math.Min(1f, roll01));
-            float jitter = (r - 0.5f) * 2f * p.randomSpread;
-            return score + jitter >= p.captureThreshold;
+            if (!(distanceM >= 0f) || distanceM > p.maxCaptureRangeM) return false;
+            if (held) return clearanceM >= p.holdClearanceM;
+            return timeToGoS >= p.minTimeToGoS && clearanceM >= p.clearanceM;
+        }
+
+        // Closest the missile came to the decoy between two physics steps, from its position relative to the decoy at each.
+        // At 800 m/s of closure it covers 16 m a step, so testing the position alone can miss a hit.
+        public static float ClosestPass(float x0, float y0, float z0, float x1, float y1, float z1)
+        {
+            float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, len2 = dx * dx + dy * dy + dz * dz;
+            float t = len2 > 1e-6f ? Math.Max(0f, Math.Min(1f, -(x0 * dx + y0 * dy + z0 * dz) / len2)) : 0f;
+            float x = x0 + dx * t, y = y0 + dy * t, z = z0 + dz * t;
+            return (float)Math.Sqrt(x * x + y * y + z * z);
         }
 
         // Expendable tow cable pays out monotonically to targetLen (never reels back in).

@@ -167,7 +167,8 @@ namespace NukeOps.NX
 #endif
 #if NXF_ECHO
             EchoDecoy.ByAircraft.TryGetValue(aircraft, out var echo);
-            if (now >= towQuietUntil) towSpent = false;
+            // One tow per salvo, except that a missile destroying it frees the spare at once.
+            if (now >= towQuietUntil || (echo != null && echo.Hit)) towSpent = false;
             if (echo != null && EchoDecoy.On)
             {
                 kit.EchoAllowed = echo.AutoReady && !towSpent;
@@ -188,6 +189,7 @@ namespace NukeOps.NX
                     ArgusRadar.Jamming(aircraft, m, JamStrength(), out t.Hidden, out t.Breaks);
 #if NXF_ECHO
                     t.Captured = echo != null && EchoDecoy.On && EchoDecoy.IsCapturedBy(m,echo);
+                    t.EchoResists = echo != null && EchoDecoy.On && echo.Resisted(m);
 #endif
                 }
 #if NXF_HADES

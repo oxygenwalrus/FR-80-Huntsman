@@ -42,6 +42,7 @@ namespace NukeOps.NX
         internal float OffNose;          // degrees off our nose: 0 head on, 90 beam, 180 tail on
         internal bool Notching, Hidden, Breaks;   // as ArgusAutoCm: in the notch / radar cannot see us / jammer breaks its lock
         internal bool Captured;          // the ECHO tow has it
+        internal bool EchoResists;       // the ECHO tow had its one chance at it and it was not fooled
         internal bool LaserBlocked;      // the laser cannot see it: outside its arc, no line of sight, or the laser is off
         internal bool LaserHas;          // HADES is burning it now
         internal float LaserIn;          // seconds until it is inside the laser's range (0: inside now)
@@ -85,7 +86,7 @@ namespace NukeOps.NX
         internal const int Max = 8;
         internal const float AdviseTime = 20f, BreakTime = 2.5f, AllInTime = 6f, AllInLast = 3.5f, AllInBreak = 4f, LaserSeconds = 2f, LaserLeft = 1f,
             NotWorkingLead = 3f, OverrunLead = 2f, MoveGrace = 1.5f, DecoyGrace = 1.5f, WorksBelow = 0.5f, FailsAbove = 0.8f,
-            EchoDeployAt = 14f, EchoDeployMin = 4f, EchoDeadZone = 15f, DircmAt = 12f, DircmSlack = 2f,
+            EchoDeployAt = 30f, EchoDeployMin = 3f, DircmAt = 12f, DircmSlack = 2f,
             CrowdWindow = 8f, KillShare = 0.3f, LaserGrace = 1f, HoldFirst = 8f, ChargeHold = 3f;
         internal const int CrowdSize = 3;
 
@@ -127,7 +128,7 @@ namespace NukeOps.NX
                 if (shrunk < WorksBelow) return Effect.Working;
                 if (shrunk >= FailsAbove) return Effect.NotWorking;
             }
-            if (r.Ignored || Unflown(pilot)) return Effect.NotWorking;
+            if (m.EchoResists || r.Ignored || Unflown(pilot)) return Effect.NotWorking;
             return Effect.Unknown;
         }
 
@@ -241,7 +242,9 @@ namespace NukeOps.NX
                 if (due2 == Decoy.Flare && kit.Flares > 0) act |= Act.Flares;
                 // The jammer draws on the laser's capacitor: not for a missile the laser is about to take.
                 if (due2 == Decoy.Jam && kit.Jammer && !m.Captured && !laser) act |= Act.Jam;
-                bool echoOk = radar && kit.EchoAllowed && kit.EchoCharges > 0 && !kit.EchoOut && !echoSpent && m.OffNose > EchoDeadZone;
+                // The tow goes out as soon as a radar missile is on its way, also head on: it cannot help there, but it is then
+                // already out when the pilot turns. Not for a missile that has seen through it.
+                bool echoOk = radar && kit.EchoAllowed && kit.EchoCharges > 0 && !kit.EchoOut && !echoSpent && !m.EchoResists;
                 if (echoOk && !laser && ttg >= EchoDeployMin && ttg <= EchoDeployAt) { act |= Act.Echo; echoSpent = true; }
 
                 // The last rungs: nothing is beating it and little time is left, the laser cannot get to it and it is close, it is
@@ -270,7 +273,9 @@ namespace NukeOps.NX
                 call.Turret = turret;
                 call.Rung = RungOf(act, allIn);
 
-                if ((act & (Act.Flares | Act.Jam | Act.Echo | Act.Dircm)) != 0 && !rec.Decoying)
+                // The tow does not start this clock: it says itself what it holds (Captured, EchoResists), and from EchoDeployAt a long
+                // chase would average out to "slowing" and hide the break.
+                if ((act & (Act.Flares | Act.Jam | Act.Dircm)) != 0 && !rec.Decoying)
                 {
                     rec.Decoying = true; rec.DecoyAt = now; rec.DecoyTtg = ttg;
                 }
