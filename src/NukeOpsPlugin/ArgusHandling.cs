@@ -32,7 +32,7 @@ namespace NukeOps.NX
         readonly List<(UnitPart part, int zone)> parts = new List<(UnitPart, int)>();
         readonly float[] loss = new float[DamageRules.Count];
         int observed;
-        float sample, left, right, engine, structure, leading, phase;
+        float sample, left, right, engine, structure, strength, leading, phase;
         internal float Sensor, Trim, Rate = 1, Slide, MaxAlpha, MaxG, Corner, Alpha, G, Split;
         internal string Law = "NORM";
         const float ReadyThreshold=.8f, FullSpeed=70, FadeSpeed=175, Cutoff=200;
@@ -83,9 +83,11 @@ namespace NukeOps.NX
             Assess(loss);
         }
 
+        const int Tiperon = 28;      // DamageRules.Parts: left, right next
         internal void Assess(float[] d)
         {
             left = right = leading = 0;
+            float liftLeft = 0, liftRight = 0;      // the same without the roll: what the wing can still carry
             for (int i = 10; i < 30; i += 2)
             {
                 float weight = i == 10 || (i >= 18 && i < 24) ? .45f : 1;
@@ -93,8 +95,13 @@ namespace NukeOps.NX
                 // Compound independent surface losses, with diminishing headroom.
                 left += (1-left)*weight*Mathf.Clamp01(d[i]);
                 right += (1-right)*weight*Mathf.Clamp01(d[i+1]);
+                // A tiperon is all roll control but only 9 % of the wing's area: without it the wing still carries nearly the same G.
+                float lift = i == Tiperon ? .2f : weight;
+                liftLeft += (1-liftLeft)*lift*Mathf.Clamp01(d[i]);
+                liftRight += (1-liftRight)*lift*Mathf.Clamp01(d[i+1]);
             }
             structure = Mathf.Max(left, right);
+            strength = Mathf.Max(liftLeft, liftRight);
             // An aft-section loss also removes part of the tail. Keep the primary
             // engine's damage authoritative and avoid counting the same loss twice.
             float port = Mathf.Max(d[6], .5f*d[8]);
@@ -134,7 +141,7 @@ namespace NukeOps.NX
             p.alphaMaxOff = Mathf.Lerp(clean.alphaMaxOff * margin, 66, Slide);
             p.alphaPush = clean.alphaPush * (1 - .72f * Slide * Mathf.InverseLerp(0, 15, alpha));
             p.alphaPredict = clean.alphaPredict * (1 - .65f * Slide * Mathf.InverseLerp(0, 15, alpha));
-            GCapacity = 1 - .42f * structure;
+            GCapacity = 1 - .42f * strength;
             p.nPos = clean.nPos * GCapacity;
             p.onsetPerSec = clean.onsetPerSec * Rate;
             p.ffGain = clean.ffGain * (Law == "DIRECT" ? .15f : Law == "DEGD" ? .6f : 1);

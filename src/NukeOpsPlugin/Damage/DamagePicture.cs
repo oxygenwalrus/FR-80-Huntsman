@@ -5,11 +5,11 @@ using UnityEngine.UI;
 namespace NukeOps.NX
 {
     /// <summary>
-    /// The aircraft on the damage page, whole, seen from above: every damageable part by its real outline (DamagePlan, made from the model by outline.py). It takes the
+    /// The aircraft on the damage page, whole, seen from above, by its real outline (DamagePlan, made from the model by outline.py). It takes the
     /// place of the prefab's dm.z / dm.rim / dm.edge pictures, which end at the wing root's frame and cut the tiperons, the nose and the tail off.
-    ///   sound    dark green; the moving surfaces a shade lighter, so that they can be told from the wing
-    ///   hurt     solid, amber or red as DamageRules judges it
-    ///   gone     hollow, with its outline in that colour; the aircraft's own outline ends there
+    ///   sound    a few large areas (body, wing, slats, elevons, tiperon) in dark green, the moving surfaces a shade lighter; no line between parts that belong together
+    ///   hurt     that part alone comes out of its area, solid, amber or red as DamageRules judges it
+    ///   gone     hollow, in one piece with what it carried, with its outline in that colour; the aircraft's own outline ends there
     /// What is hurt is named beside the wing ("TIPERON") with a line to the part. Redrawn only when something changed.
     /// Units are the layout's (1024 x 512, y down); palette colours only, so that HuntsmenMfdTheme can recolour it.
     /// </summary>
@@ -161,17 +161,9 @@ namespace NukeOps.NX
         protected override void OnPopulateMesh(VertexHelper mesh)
         {
             mesh.Clear();
+            foreach (var panel in DamagePlan.Panels) Area(mesh, panel.Ring, panel.Fill, panel.Moving ? surface : sound);
             for (int i = 0; i < shapes.Length; i++)
-            {
-                var shape = shapes[i];
-                if (shape == null) continue;
-                var kind = DamageRules.Parts[i].Kind;
-                Color32 fill = state[i] == PartState.Sound ? (kind == PartKind.Surface || kind == PartKind.Slat ? surface : sound)
-                    : state[i] == PartState.Gone ? (level[i] == DamageLevel.Critical ? redBack : amberBack) : Ink(i);
-                int at = mesh.currentVertCount;
-                for (int v = 0; v < shape.Ring.Length / 2; v++) mesh.AddVert(Plot(At(shape.Ring, v)), fill, Vector2.zero);
-                for (int t = 0; t < shape.Fill.Length; t += 3) mesh.AddTriangle(at + shape.Fill[t], at + shape.Fill[t + 1], at + shape.Fill[t + 2]);
-            }
+                if (Marked(i)) Area(mesh, Outline(i), Torn(i) ? shapes[i].TornFill : shapes[i].Fill, state[i] == PartState.Gone ? (level[i] == DamageLevel.Critical ? redBack : amberBack) : Ink(i));
             for (int i = 0; i < shapes.Length; i++)
             {
                 if (shapes[i] == null || state[i] != PartState.Sound) continue;
@@ -179,10 +171,22 @@ namespace NukeOps.NX
             }
             Path(mesh, DamagePlan.Canopy, true, 0.6f, back);
             for (int i = 0; i < shapes.Length; i++)      // over the sound neighbours
-                if (shapes[i] != null && state[i] != PartState.Sound) Path(mesh, shapes[i].Ring, true, 1f, Ink(i));
+                if (Marked(i)) Path(mesh, Outline(i), true, 1f, Ink(i));
             for (int i = DamageRules.GearNose; i <= DamageRules.GearRight; i++) if (state[i] != PartState.Sound) Leg(mesh, Plot(centre[i]), Ink(i));
             Leaders(mesh, left, 1f);
             Leaders(mesh, right, -1f);
+        }
+
+        // a part that came off takes what it carries along as one piece
+        bool Torn(int i) => i >= 0 && state[i] == PartState.Gone && shapes[i] != null && shapes[i].Torn != null;
+        bool Marked(int i) => shapes[i] != null && state[i] != PartState.Sound && !Torn(DamageRules.Parts[i].Parent);
+        short[] Outline(int i) => Torn(i) ? shapes[i].Torn : shapes[i].Ring;
+
+        void Area(VertexHelper mesh, short[] ring, short[] fill, Color32 ink)
+        {
+            int at = mesh.currentVertCount;
+            for (int v = 0; v < ring.Length / 2; v++) mesh.AddVert(Plot(At(ring, v)), ink, Vector2.zero);
+            for (int t = 0; t < fill.Length; t += 3) mesh.AddTriangle(at + fill[t], at + fill[t + 1], at + fill[t + 2]);
         }
 
         void Leg(VertexHelper mesh, Vector2 at, Color32 ink)
