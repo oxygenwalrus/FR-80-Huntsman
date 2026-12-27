@@ -101,6 +101,7 @@ namespace NukeOps.NX
                 towQuietUntil = 0;
                 advisedFor = null;
                 advisedMove = DefenceMove.None;
+                ClearJoint();
                 defeatedUntil = 0f;
                 maskFor = null;
                 chargeSeen = -1f;
@@ -118,7 +119,7 @@ namespace NukeOps.NX
             Missile worst = null, shooterFor = null;
             float soonest = float.PositiveInfinity, shooterSoonest = float.PositiveInfinity;
             Array.Clear(inboundSorted, 0, LadderCount);
-            LadderCount = 0;
+            LadderCount = trailingCount = 0;
             LadderBreak = null;
             RunClearance = float.PositiveInfinity;
             RunPartial = false;
@@ -135,6 +136,8 @@ namespace NukeOps.NX
                 if (float.IsInfinity(time))                      // no longer closing: beaten, unless it is still getting going
                 {
                     if (missile.timeSinceSpawn < 6f || missile.EngineOn()) defeats.Incoming(missile.GetInstanceID(), 99f);
+                    // Outrun for now, but still after us: a turn for another missile can bring it back.
+                    if (trailingCount < trailing.Length && Vector3.Angle(missile.transform.forward, -delta) < 50f) trailing[trailingCount++] = missile;
                     continue;
                 }
                 defeats.Incoming(missile.GetInstanceID(), time);
@@ -183,6 +186,7 @@ namespace NukeOps.NX
                 t.Seeker = m.GetSeekerType();
                 if (t.Seeker == "IR") { t.DircmCover = dircm.Cover(m, kit.DircmFree); t.DircmHad = dircm.Had(m, now); }
                 t.SeekerLit = m.seekerMode != Missile.SeekerMode.passive;
+                t.Auto = jointAuto.Contains(t.Id);
                 if (t.Seeker == "ARH" || t.Seeker == "SARH")
                 {
                     towQuietUntil = now + 8f;
@@ -217,6 +221,7 @@ namespace NukeOps.NX
                     next.HadesHasIt = true;
             }
             dircm.Fire(now, inboundSorted, ladderCalls, LadderCount);
+            DazzleTrailing(kit.DircmFree, now);
             ladderAt = now;
 #if NXF_ECHO
             if ((requested & Act.Echo) != 0 && echo != null && !towSpent && echo.AutoReady)
@@ -281,8 +286,18 @@ namespace NukeOps.NX
                 var move = DefenceRules.Choose(radar, type == "ARH" && worst.seekerMode == Missile.SeekerMode.passive, type == "IR",
                     soonest, picture.Advice == NotchAdvice.Hidden, maskSeconds);
                 // Outrunning beats every seeker, so it beats the notch and the beam; ground, and a radar that cannot see us, come first.
-                var run = move != DefenceMove.Mask && picture.Advice != NotchAdvice.Hidden ? Outrun(worst, origin, velocity, now, inboundSorted, LadderCount) : default;
+                // Two or more: one course against them all, and the automatic defences for what it leaves over.
+                bool shared = Joint(worst, soonest, kit, origin, velocity, now);
+                var run = !shared && move != DefenceMove.Mask && picture.Advice != NotchAdvice.Hidden ? Outrun(worst, origin, velocity, now, inboundSorted, LadderCount) : default;
                 if (run.Answer != RunRules.Answer.No) move = DefenceMove.Run;
+                if (shared)
+                {
+                    move = JointMove();
+                    if (joint.For >= 0) picture = jointRadar[joint.For];
+                    if (move == DefenceMove.Run)
+                        run = new RunRules.Plan { Answer = JointAnswer(), Seconds = joint.Seconds, Clearance = joint.Clearance };
+                    next.Shared = jointWords;
+                }
                 next.Move = move;
                 next.ThreatSeconds = soonest;
                 next.Radar = picture;
@@ -298,8 +313,11 @@ namespace NukeOps.NX
                 next.Notch = move == DefenceMove.Notch;
                 if (move == DefenceMove.Notch || move == DefenceMove.Beam)
                 {
+                    if (shared && joint.For >= 0)
+                        bearing = Heading((picture.Valid ? picture.Source : jointMembers[joint.For].GlobalPosition().AsVector3()) - origin);
                     float side = TalosRules.Notch(bearing, heading, out next.NotchLeft, out next.NotchRight,
                         Talos.Move == move ? Talos.MoveHeading : move == DefenceMove.Notch && Talos.Notch ? Talos.PreferredNotch : float.NaN);
+                    if (shared) side = joint.Heading;
                     next.MoveHeading = side;
                     if (move == DefenceMove.Notch) next.PreferredNotch = side;
                     var inputs = aircraft.GetInputs();
@@ -310,17 +328,18 @@ namespace NukeOps.NX
                 else if (move == DefenceMove.Run)
                 {
                     RunClearance = run.Clearance;
-                    RunPartial = runGroup.Partial;
+                    RunPartial = !shared && runGroup.Partial;
                     next.RunAnswer = run.Answer;
                     next.RunWait = Talos.Move == DefenceMove.Run && Talos.RunAnswer == run.Answer && Talos.RunWait <= 0f ? 0f : run.Wait;
                     next.MoveSeconds = run.Seconds;
-                    next.MoveHeading = run.Answer == RunRules.Answer.Holding ? heading : runHeading;
+                    next.MoveHeading = run.Answer == RunRules.Answer.Holding ? heading : shared ? joint.Heading : runHeading;
                 }
                 LogDefence(worst, next);
             }
             else
             {
                 maskFor = null;
+                ClearJoint();
                 if (next.HadesHasIt) next.Notch = false;
             }
 

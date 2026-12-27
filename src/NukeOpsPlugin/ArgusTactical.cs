@@ -68,6 +68,7 @@ namespace NukeOps.NX
         internal float MoveHeading, MoveSeconds, RingKm;
         internal RunRules.Answer RunAnswer;
         internal float RunWait, ThreatSeconds;
+        internal string Shared;             // a move against several missiles: "  BEATS 2/2" and who has the rest; null for one
         internal bool Hot, ShooterSemiActive;
         internal Unit Shooter;              // who fired the soonest missile, when their launch was seen
         internal int Defeated;              // missiles just beaten

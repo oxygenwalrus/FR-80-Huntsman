@@ -81,6 +81,9 @@ namespace NukeOps.NX
             return hit != null && hit.transform && hit == owner.GetIRSource() ? ir : null;
         }
 
+        /// <summary>A missile the turrets can work on once it is in reach. Only after Ready.</summary>
+        internal bool Suits(Missile m) => owner && Locked(m);
+
         internal byte Cover(Missile m, byte available)
         {
             if (available == 0 || !Locked(m)) return 0;

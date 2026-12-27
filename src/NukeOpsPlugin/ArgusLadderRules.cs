@@ -48,6 +48,7 @@ namespace NukeOps.NX
         internal float LaserIn;          // seconds until it is inside the laser's range (0: inside now)
         internal byte DircmCover;        // bit per DIRCM turret that can see it
         internal byte DircmHad;          // bit of the DIRCM turret that is on it now
+        internal bool Auto;              // the course on the visor is for another missile: this one is the automatic defences'
     }
 
     internal struct Kit
@@ -231,9 +232,10 @@ namespace NukeOps.NX
                 float lead = (failing ? NotWorkingLead : 0f) + (overrun ? OverrunLead : 0f);
                 bool heat = Heat(m), radar = Radar(m);
                 int turret = -1;
-                if (heat && (ttg <= DircmAt || failing)) turret = DircmTrack.Pick(dircm, m.DircmCover, m.DircmHad, held);
+                if (heat && (ttg <= DircmAt || failing || m.Auto)) turret = DircmTrack.Pick(dircm, m.DircmCover, m.DircmHad, held);
                 float effective = Math.Max(0f, ttg - lead + (turret >= 0 && !failing ? DircmSlack : 0f));
-                var due2 = AutoCmRules.Due(m.Seeker, effective, m.OnUs, m.SeekerLit, m.Notching, m.Hidden, m.Breaks);
+                bool early = m.Notching || (heat && m.Auto && turret < 0);           // nothing but flares has it: start them sooner
+                var due2 = AutoCmRules.Due(m.Seeker, effective, m.OnUs, m.SeekerLit, early, m.Hidden, m.Breaks);
                 if (due2 == Decoy.Flare && kit.Flares > 0) act |= Act.Flares;
                 // The jammer draws on the laser's capacitor: not for a missile the laser is about to take.
                 if (due2 == Decoy.Jam && kit.Jammer && !m.Captured && !laser) act |= Act.Jam;

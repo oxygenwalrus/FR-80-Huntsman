@@ -739,15 +739,16 @@ namespace NukeOps.NX
             }
             var advice = state.Radar.Advice;
             var notchColor = advice == NotchAdvice.Hidden ? ArgusStyle.Normal : ArgusStyle.Guide;
-            if (guide && aircraft != null && advice != NotchAdvice.Jam)
+            if (guide && aircraft != null && (advice != NotchAdvice.Jam || state.Shared != null))
                 DrawNotchTrack(camera, aircraft, state.PreferredNotch, notchColor,
                     advice == NotchAdvice.Low ? Mathf.Max(0f, aircraft.radarAlt - 60f) : 0f);
-            if (notch && !HuntsmanPhysicalHud.HasNotch())
+            // The cockpit HUD's own notch marks know one missile only.
+            if (notch && (state.Shared != null || !HuntsmanPhysicalHud.HasNotch()))
             {
                 // Minimal horizon notch caret + heading (clean fighter HUD weight instead of an 18-line boxed frame).
                 var p = HeadingPoint(camera, state.PreferredNotch);
                 var amber = notchColor;
-                notchCue.Begin(p, amber, NotchLabel(state.Radar, ArgusRules.Degrees(state.PreferredNotch) % 360));
+                notchCue.Begin(p, amber, Together(NotchLabel(state.Radar, ArgusRules.Degrees(state.PreferredNotch) % 360, state.Shared != null), state.Shared));
                 notchCue.Line(new Vector2(-20, 12), new Vector2(0, -6), amber, 2.5f);
                 notchCue.Line(new Vector2(20, 12), new Vector2(0, -6), amber, 2.5f);
                 notchCue.Line(new Vector2(-30, -10), new Vector2(-30, 12), amber, 2.5f);
@@ -774,7 +775,19 @@ namespace NukeOps.NX
         // Hide, turn away or beam a heat missile: the same gates and caret as the notch, with its own words.
         int moveKey = -1, moveClearance;
         bool movePartial;
-        string moveText;
+        string moveText, moveShared, togetherMove, togetherShared, togetherText;
+
+        // The notch words and what the notch does to the other missiles, joined only when one of them changes.
+        string Together(string move, string shared)
+        {
+            if (shared == null) return move;
+            if (togetherText == null || move != togetherMove || shared != togetherShared)
+            {
+                togetherMove = move; togetherShared = shared; togetherText = move + shared;
+            }
+            return togetherText;
+        }
+
         static readonly string[] rings = MakeRings();
 
         static string[] MakeRings()
@@ -794,19 +807,21 @@ namespace NukeOps.NX
             var bus = TalosBus.Local;
             int clearance = run && bus != null && bus.RunClearance >= 0 && bus.RunClearance < 300f ? Mathf.FloorToInt(bus.RunClearance / 10f) * 10 : -1;
             bool partialRun = run && bus != null && bus.RunPartial;
-            if (key != moveKey || clearance != moveClearance || partialRun != movePartial)
+            if (key != moveKey || clearance != moveClearance || partialRun != movePartial || state.Shared != moveShared)
             {
+                moveShared = state.Shared;
                 moveKey = key;
                 moveClearance = clearance;
                 movePartial = partialRun;
                 string course = heading.ToString("000");
                 moveText = state.Move == DefenceMove.Mask ? "HIDE " + course + "  " + seconds + "s"
                     : state.Move == DefenceMove.Early ? "TURN AWAY " + course + " + LOW"
-                    : holding ? "OUTRUNNING IT " + seconds + "s - HOLD"
+                    : holding ? (state.Shared != null ? "HOLD " + course : "OUTRUNNING IT " + seconds + "s - HOLD")
                     : run ? (wait > 0 ? "TURN AWAY IN " + wait + "s: " : "TURN AWAY ") + course
-                        + (state.RunAnswer == RunRules.Answer.Dive ? " + DIVE" : "") + (wait > 0 ? "" : "  OUTRUN " + seconds + "s")
+                        + (state.RunAnswer == RunRules.Answer.Dive ? " + DIVE" : "") + (wait > 0 || state.Shared != null ? "" : "  OUTRUN " + seconds + "s")
                     : "BEAM " + course + (state.Hot ? " + IDLE" : "");
                 if (partialRun) moveText += " PARTIAL";
+                moveText += state.Shared;
                 if (clearance >= 0) moveText += " MIN " + clearance + "m";
             }
             var color = state.Move == DefenceMove.Mask || holding ? ArgusStyle.Normal : ArgusStyle.Guide;
@@ -822,11 +837,12 @@ namespace NukeOps.NX
         // The notch caret says what actually breaks this radar's view of us. Strings are made once.
         readonly string[] notchLabels = new string[360 * 8];
 
-        string NotchLabel(in RadarPicture radar, int heading)
+        // shared: the course also counts for other missiles, so it is always named.
+        string NotchLabel(in RadarPicture radar, int heading, bool shared)
         {
-            if (radar.Advice == NotchAdvice.Hidden) return "UNSEEN - HOLD";
-            if (radar.Advice == NotchAdvice.Jam) return "JAM NOW";
-            int kind = radar.Advice == NotchAdvice.TurnJam ? 1 : radar.Advice == NotchAdvice.Low ? 2
+            if (radar.Advice == NotchAdvice.Hidden && !shared) return "UNSEEN - HOLD";
+            if (radar.Advice == NotchAdvice.Jam && !shared) return "JAM NOW";
+            int kind = radar.Advice == NotchAdvice.TurnJam || radar.Advice == NotchAdvice.Jam ? 1 : radar.Advice == NotchAdvice.Low ? 2
                 : radar.Advice == NotchAdvice.Exposed ? (radar.Jammer ? 3 : 4) : 0;
             return notchLabels[kind * 360 + heading] ??= notches[heading]
                 + (kind == 1 ? " + JAM" : kind == 2 || kind == 4 ? " + GO LOW" : kind == 3 ? " + JAM + GO LOW" : "");
