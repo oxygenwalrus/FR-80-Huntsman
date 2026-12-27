@@ -83,11 +83,11 @@ namespace NukeOps.NX
             Assess(loss);
         }
 
-        const int Tiperon = 28;      // DamageRules.Parts: left, right next
+        const int Surfaces = 24;     // DamageRules.Parts: from here the elevons and tiperons, left and right in turn
         internal void Assess(float[] d)
         {
             left = right = leading = 0;
-            float liftLeft = 0, liftRight = 0;      // the same without the roll: what the wing can still carry
+            float liftLeft = 0, liftRight = 0;      // the same, but for what the wing can carry: sets the G and angle-of-attack limits
             for (int i = 10; i < 30; i += 2)
             {
                 float weight = i == 10 || (i >= 18 && i < 24) ? .45f : 1;
@@ -95,8 +95,9 @@ namespace NukeOps.NX
                 // Compound independent surface losses, with diminishing headroom.
                 left += (1-left)*weight*Mathf.Clamp01(d[i]);
                 right += (1-right)*weight*Mathf.Clamp01(d[i+1]);
-                // A tiperon is all roll control but only 9 % of the wing's area: without it the wing still carries nearly the same G.
-                float lift = i == Tiperon ? .2f : weight;
+                // An elevon or tiperon is control, not lift: 5 to 9 % of the wing's area. The wing still carries nearly the same G and angle of attack
+                // without one, and a fifth less without all three (they are 21 % of it).
+                float lift = i >= Surfaces ? .2f : weight;
                 liftLeft += (1-liftLeft)*lift*Mathf.Clamp01(d[i]);
                 liftRight += (1-liftRight)*lift*Mathf.Clamp01(d[i+1]);
             }
@@ -136,7 +137,8 @@ namespace NukeOps.NX
             float damage = Mathf.Max(Mathf.Max(structure,leading),Mathf.Max(engine,Sensor));
             float assisted = assist ? window * Mathf.Clamp01(1 - 4 * damage) : 0;
             Split = (Slide + .3f * assisted) * Mathf.InverseLerp(25, 32, alpha);
-            float margin = 1 - .32f * structure - .17f * leading;
+            // The lost surface itself still counts in full above: no post-stall and no assisted extra angle with uneven controls.
+            float margin = 1 - .32f * strength - .17f * leading;
             p.alphaMax = clean.alphaMax * margin + extraAlpha * assisted;
             p.alphaMaxOff = Mathf.Lerp(clean.alphaMaxOff * margin, 66, Slide);
             p.alphaPush = clean.alphaPush * (1 - .72f * Slide * Mathf.InverseLerp(0, 15, alpha));
