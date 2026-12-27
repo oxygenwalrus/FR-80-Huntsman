@@ -13,7 +13,7 @@ namespace NukeOps.NX
     // NxTacScreenLogic.Attach when the canvas has Canvas/NxHuntsmen (the NX canvas has not, so NX never reaches this file).
     // Elements are found by NAME (the layout's ids). Geometry constants below repeat hs_layout.py (flight display, tapes, damage labels).
     // Every value shown comes from a game signal listed next to it; where the game has none the element is hidden (listed in the record):
-    //   JAM charge, radar range, wing / part damage (only engines are reported), bay-door state per half (any door of the set open).
+    //   JAM charge, radar range, bay-door state per half (any door of the set open).
     // Computed here from game signals: fuel flow (kg lost between readings, smoothed), time left (kg / flow), range (time x ground speed), TWR (healthy
     // engines' max thrust / weight), IR % (IRSource.intensity / 12), the events list (Harmony postfix on AircraftActionsReport.ReportText).
     // BINGO is a configured reserve (BingoKg), not a game value.
@@ -99,35 +99,6 @@ namespace NukeOps.NX
             ["MAIN"] = new[] { "NX" }, ["CTR"] = new[] { "NX_Intake_L", "NX_Intake_R" },
             ["WGL"] = new[] { "NX_Wing_LERX_L", "NX_Wing_Root_L", "NX_Wing_Mid_L" }, ["WGR"] = new[] { "NX_Wing_LERX_R", "NX_Wing_Root_R", "NX_Wing_Mid_R" },
         };
-        // Damage page, one zone per damageable part (director 2026-11-30: "can we make the damage model more granular and detailed"): the part names
-        // without NX_ (tools/cockpit/screens/hs_layout.py damage_parts draws each with its real outline, id dm.z.<name>), GEAR last (the three wells).
-        static readonly string[] DmgZones = {
-            "Fuselage_Nose", "Fuselage_Cockpit", "Fuselage_Centre", "Fuselage_Tail", "Intake_L", "Intake_R", "Engine_L", "Engine_R", "Engine_Aft_L", "Engine_Aft_R",
-            "Wing_LERX_L", "Wing_LERX_R", "Wing_Root_L", "Wing_Root_R", "Wing_Mid_L", "Wing_Mid_R", "Wing_Outer_L", "Wing_Outer_R",
-            "Slat_Inner_L", "Slat_Inner_R", "Slat_Mid_L", "Slat_Mid_R", "Slat_Outer_L", "Slat_Outer_R",
-            "Elevon_Inner_L", "Elevon_Inner_R", "Elevon_Outer_L", "Elevon_Outer_R", "Tiperon_L", "Tiperon_R", "GEAR" };
-        const int ZEngL = 6, ZEngR = 7, ZCentre = 2, ZGear = 30;
-#if NXF_ARGUS
-        static readonly string[] LossLabels = Array.ConvertAll(DmgZones, name =>
-            name.Replace("Fuselage_", "").Replace("_", " ").ToUpperInvariant() + " PART LOST");
-#endif
-        // The fault list under the picture names major components, not parts (director 2026-11-30: "We can be a bit smarter with the damage text focusing it on
-        // major components and doing a bit of bundling, for example engines can be one. The wings can be grouped together etc"). The picture stays per part.
-        // Each line: the group's worst part; "PART LOST" when one of its parts is gone; engines also carry their state (FAIL / DMG). Intakes go with their engine.
-        static readonly string[] DmgGroupLabel = { "FUSELAGE", "L ENGINE", "R ENGINE", "L WING", "R WING", "GEAR" };
-        static readonly int[][] DmgGroups = MakeDmgGroups();
-        static int[][] MakeDmgGroups()
-        {
-            int Z(string n) => Array.IndexOf(DmgZones, n);
-            int[] Wing(string sd) => new[] { Z("Wing_LERX_" + sd), Z("Wing_Root_" + sd), Z("Wing_Mid_" + sd), Z("Wing_Outer_" + sd), Z("Slat_Inner_" + sd), Z("Slat_Mid_" + sd),
-                                             Z("Slat_Outer_" + sd), Z("Elevon_Inner_" + sd), Z("Elevon_Outer_" + sd), Z("Tiperon_" + sd) };
-            return new[] {
-                new[] { Z("Fuselage_Nose"), Z("Fuselage_Cockpit"), Z("Fuselage_Centre"), Z("Fuselage_Tail") },
-                new[] { Z("Intake_L"), Z("Engine_L"), Z("Engine_Aft_L") }, new[] { Z("Intake_R"), Z("Engine_R"), Z("Engine_Aft_R") },
-                Wing("L"), Wing("R"), new[] { ZGear } };
-        }
-        static readonly string[] DmgZoneImg = MakeDmgZoneIds();
-        static string[] MakeDmgZoneIds() { var a = new string[DmgZones.Length]; for (int i = 0; i < a.Length; i++) a[i] = "dm.z." + DmgZones[i]; return a; }
         static readonly string[] Codes = { "HW", "HL", "PI", "PO", "FB", "RB", "WB" };
         static readonly AccessTools.FieldRef<BayDoor, float> DoorOpen = MakeDoorRef();      // typed: no boxing per door per tick
         static AccessTools.FieldRef<BayDoor, float> MakeDoorRef() { try { return AccessTools.FieldRefAccess<BayDoor, float>("openAmount"); } catch (Exception) { return null; } }
@@ -149,8 +120,7 @@ namespace NukeOps.NX
         static string[] ZoneIds(string post) { var a = new string[Zones.Length]; for (int i = 0; i < a.Length; i++) a[i] = "tank." + Zones[i] + post; return a; }
         static readonly string[] TankFill = ZoneIds(".fill"), TankLine = ZoneIds(".line"), TankPct = ZoneIds(".pct");
         static readonly string[] DmS = Ids("dm.", ".s", 3), DmV = Ids("dm.", ".v", 3), DmRow = Ids("dm.", ".row", 3), DmTick = Ids("dm.", ".tick", 3),
-            DmBar = Ids("dm.", ".bar", 3), DmLvl = Ids("dm.", ".lvl", 3);
-        static readonly string[] DmRim = Array.ConvertAll(DmgZones, n => "dm.rim." + n);
+            DmBar = Ids("dm.", ".bar", 3), DmLvl = Ids("dm.", ".lvl", 3), DmMore = Ids("+", " MORE", DamageRules.Count + 1), CwMore = Ids("+", "", DamageRules.Count + 1);
         static readonly string[] numStr = new string[1024], slashStr = new string[1024], pctStr = new string[201];
         static string N(int n) => n >= 0 && n < numStr.Length ? numStr[n] ?? (numStr[n] = n.ToString()) : n.ToString();
         static string Sl(int n) => n >= 0 && n < slashStr.Length ? slashStr[n] ?? (slashStr[n] = "/" + n) : "/" + n;
@@ -1215,20 +1185,14 @@ namespace NukeOps.NX
             if (fcs != null && fcs.failed)
                 cwAlerts.Add(new CwAlert { sev = 3, lab = "FCS", val = "OFF", sub = "MANUAL CONTROL", col = "red" });
 #endif
-            // Critical structural damage (skip engine groups already covered by engFailed/engDamaged)
-            for (int i = 0; i < faultList.Count; i++)
-            {
-                var (g, hp, det) = faultList[i];
-                if (g == 1 || g == 2) continue;
-                if (det || hp < 40f)
-                    cwAlerts.Add(new CwAlert { sev = 3, lab = DmgGroupLabel[g], val = det ? "LOST" : Pct(Mathf.RoundToInt(hp)), sub = "CHECK DAMAGE PAGE", col = "red" });
-            }
+            StructuralAlerts(DamageLevel.Critical, true, true);
             // 2. CAUTIONS (sev = 2, amber)
             for (int i = 0; i < engines.Count; i++)
                 if (engDamaged[i] && !engFailed[i])
                     cwAlerts.Add(new CwAlert { sev = 2, lab = i == 0 ? "ENG L" : "ENG R", val = "DAMAGED", sub = "CHECK ENGINE PAGE", col = "amber" });
             if (fuelState == "caution")
                 cwAlerts.Add(new CwAlert { sev = 2, lab = "FUEL", val = "LOW " + Pct(fuelPct), sub = "REDUCE THROTTLE", col = "amber" });
+            StructuralAlerts(DamageLevel.Caution, true, false);
 #if NXF_ARGUS
             if (fcs != null && !fcs.failed && fcs.Handling != null && (fcs.Handling.Law == "DEGD" || fcs.Handling.Law == "DIRECT"))
             {
@@ -1238,13 +1202,7 @@ namespace NukeOps.NX
 #endif
             if (bayInh)
                 cwAlerts.Add(new CwAlert { sev = 2, lab = "BAY INH", val = "GEAR", sub = "RETRACT GEAR", col = "amber" });
-            for (int i = 0; i < faultList.Count; i++)
-            {
-                var (g, hp, det) = faultList[i];
-                if (g == 1 || g == 2) continue;
-                if (!det && hp >= 40f && hp < 95f)
-                    cwAlerts.Add(new CwAlert { sev = 2, lab = DmgGroupLabel[g], val = Pct(Mathf.RoundToInt(hp)), sub = "CHECK DAMAGE PAGE", col = "amber" });
-            }
+            StructuralAlerts(DamageLevel.Caution, false, true);
             if (flares == 0)
                 cwAlerts.Add(new CwAlert { sev = 2, lab = "FLARES", val = "EMPTY", sub = "USE JAM / EVADE", col = "amber" });
             else if (flares > 0 && flares <= 10)
@@ -1316,6 +1274,23 @@ namespace NukeOps.NX
             }
         }
 
+        // The airframe's faults of one level by name with what the pilot misses: "L TIPERON LOST" / "LESS ROLL". Parts that are only hurt take three places at most, so that a
+        // riddled aircraft does not cycle through twenty lines. An engine that already has its own line (ENG L / ENG R) is not listed again.
+        void StructuralAlerts(DamageLevel level, bool gone, bool hurt)
+        {
+            int listed = 0, more = 0;
+            bool red = level == DamageLevel.Critical;
+            foreach (var f in airframe.Faults)
+            {
+                bool isGone = f.State == PartState.Gone;
+                if (f.Level != level || !(isGone ? gone : hurt)) continue;
+                if (f.Part == DamageRules.EngineLeft && (engFailed[0] || engDamaged[0]) || f.Part == DamageRules.EngineRight && (engFailed[1] || engDamaged[1])) continue;
+                if (!isGone && ++listed > 3) { more++; continue; }
+                cwAlerts.Add(new CwAlert { sev = red ? 3 : 2, lab = f.Label, val = isGone ? "LOST" : Pct(Mathf.RoundToInt(f.Hp)), sub = DamageRules.Parts[f.Part].Effect, col = red ? "red" : "amber" });
+            }
+            if (more > 0) cwAlerts.Add(new CwAlert { sev = red ? 3 : 2, lab = "MORE DAMAGE", val = CwMore[more], sub = "CHECK DAMAGE PAGE", col = red ? "red" : "amber" });
+        }
+
         static readonly Predicate<(float time, float bearing, bool tracking, bool guide, string name)> staleWarning = StaleWarning;
         static bool StaleWarning((float time, float bearing, bool tracking, bool guide, string name) r) => Time.unscaledTime - r.time > 30f;
 
@@ -1344,16 +1319,16 @@ namespace NukeOps.NX
         }
 
         // ------------------------------------------------------------------------------------------------ pane D: structural damage
-        // Uplift 2026-12-13 (hs_layout.py pane_d): state chip; airframe dark where sound, hurt parts lit with a rim; a row per hurt major component; the G and
-        // angle-of-attack limits and control law ARGUS computes from that damage; the way home when ARGUS says return; the Hades charge.
+        // Uplift 2026-12-13 (hs_layout.py pane_d): state chip; the whole aircraft (Damage/DamagePicture.cs, drawn here in place of the prefab's sprites), dark where sound;
+        // the three worst faults by the part's own name (Damage/DamageRules.cs); the G and angle-of-attack limits and control law ARGUS computes from that damage; the way
+        // home when ARGUS says return; the Hades charge.
         Sprite[] sprFull, sprHollow;
         float[] kindH;
         readonly Vector2[] numAt = new Vector2[StKey.Length], dotAt = new Vector2[StKey.Length];
         readonly float[] iconMid = new float[StKey.Length];                       // each station picture's centre line (top-left pivot)
-        readonly List<RectTransform> art = new List<RectTransform>();             // every sprite of the damage picture: one rectangle
-        Vector2 artPos, artSize;
-        int artGrown = -1;
-        const float ArtMidX = 832f, ArtTopY = 18f, ArtGrow = 1.25f;              // nothing hurt: no rows under it, so the picture is drawn larger
+        readonly DamageReport airframe = new DamageReport();
+        DamagePicture picture;
+        const float DmNameW = 66f, DmBarX = 844f, DmBarW = 21f;                   // a fault row: "R OUT ELEVON" needs more room than the prefab's label, the bar gives it
         static readonly string[] gText = new string[200], degText = new string[91];
         int rtbKey = -1;
         string rtbText = "";
@@ -1378,25 +1353,23 @@ namespace NukeOps.NX
                 if (T.TryGetValue(WIcon[i], out var w)) { var r = (RectTransform)w; iconMid[i] = r.anchoredPosition.x + r.sizeDelta.x * 0.5f; }
                 if (T.TryGetValue(FvId[i], out var d)) { var r = (RectTransform)d; dotAt[i] = new Vector2(r.anchoredPosition.x + r.sizeDelta.x * 0.5f, -r.anchoredPosition.y + r.sizeDelta.y * 0.5f); }
             }
-            art.Clear();
-            void Art(string id) { if (T.TryGetValue(id, out var t)) art.Add((RectTransform)t); }
-            Art("dm.edge");
-            for (int z = 0; z < DmgZones.Length; z++) { Art(DmgZoneImg[z]); Art(DmRim[z]); }
-            if (art.Count > 0) { artPos = art[0].anchoredPosition; artSize = art[0].sizeDelta; }
-            artGrown = -1;
+            CacheDamage();
         }
 
-        void Picture(bool sound)
+        // The prefab's damage sprites stop at the wing root's frame (nose, tail and tiperons cut off): they are hidden and the whole aircraft is drawn in their place.
+        void CacheDamage()
         {
-            int want = sound ? 1 : 0;
-            if (artGrown == want) return;
-            artGrown = want;
-            float g = sound ? ArtGrow : 1f;
-            for (int i = 0; i < art.Count; i++)
+            foreach (var kv in T)
+                if (kv.Key == "dm.edge" || kv.Key.StartsWith("dm.z.", StringComparison.Ordinal) || kv.Key.StartsWith("dm.rim.", StringComparison.Ordinal)) kv.Value.gameObject.SetActive(false);
+            for (int k = 0; k < 3; k++)
             {
-                art[i].anchoredPosition = new Vector2(ArtMidX + (artPos.x - ArtMidX) * g, -(ArtTopY + (-artPos.y - ArtTopY) * g));
-                art[i].sizeDelta = artSize * g;
+                if (TX.TryGetValue(DmS[k], out var name)) { var r = (RectTransform)name.transform; r.sizeDelta = new Vector2(DmNameW, r.sizeDelta.y); }
+                if (T.TryGetValue(DmBar[k], out var bar)) { var r = (RectTransform)bar; Place(r, DmBarX, -r.anchoredPosition.y, DmBarW, r.sizeDelta.y); BoxSize(DmBar[k], DmBarW, r.sizeDelta.y); }
+                if (T.TryGetValue(DmLvl[k], out var level)) { var r = (RectTransform)level; Place(r, DmBarX + 1f, -r.anchoredPosition.y); }
             }
+            if (!T.TryGetValue("dm.edge", out var old) || !TX.TryGetValue(DmS[0], out var style)) return;
+            try { picture = DamagePicture.Create(old.parent, old.GetSiblingIndex(), style, P); }
+            catch (Exception e) { Plugin.Log.LogWarning("Huntsmen screens: no damage picture: " + e); }
         }
 
         // a framed box's frame and fill, or a plain bar's fill, resized
@@ -1471,122 +1444,82 @@ namespace NukeOps.NX
             RectCol("dm.had.lvl", col, null);
         }
 
-        readonly List<(UnitPart part, int zone)> partZones = new List<(UnitPart, int)>();
-        readonly float[] zoneHp = new float[DmgZones.Length];
-        readonly bool[] zoneDet = new bool[DmgZones.Length];
-        readonly List<(int zone, float hp, bool det)> faultList = new List<(int, float, bool)>();
+        readonly List<(UnitPart unit, int part)> hull = new List<(UnitPart, int)>();
+        readonly List<(LandingGear gear, int part)> legs = new List<(LandingGear, int)>();
         int cachedPartsCount = -1;
 
-        internal static int ZoneOfPart(string name)
+        // Measures every damageable part. A part whose object is gone counts as lost, and so does a gear leg: LandingGear.BreakWheel removes the leg's own component.
+        void Survey()
         {
-            // exact part name (NX_Wing_Mid_L -> Wing_Mid_L); gear parts -> GEAR; the root / anything unnamed -> the centre fuselage (as before)
-            if (string.IsNullOrEmpty(name)) return -1;
-            if (name.IndexOf("GEAR", StringComparison.OrdinalIgnoreCase) >= 0) return ZGear;
-            string n = name.StartsWith("NX_", StringComparison.Ordinal) ? name.Substring(3) : name;
-            int i = Array.IndexOf(DmgZones, n);
-            if (i >= 0) return i;
-            if (n.IndexOf("Fin_L", StringComparison.OrdinalIgnoreCase) >= 0) return Array.IndexOf(DmgZones, "Engine_Aft_L");      // the fins ride on the aft engine sections
-            if (n.IndexOf("Fin_R", StringComparison.OrdinalIgnoreCase) >= 0) return Array.IndexOf(DmgZones, "Engine_Aft_R");
-            return ZCentre;
-        }
-
-        void UpdateSystems()
-        {
-            // per-part structural damage from ac.partLookup + engine states
             if (ac.partLookup != null && ac.partLookup.Count != cachedPartsCount)
             {
                 cachedPartsCount = ac.partLookup.Count;
-                partZones.Clear();
+                AddLegs(ac.transform);
                 for (int i = 0; i < ac.partLookup.Count; i++)
                 {
                     var p = ac.partLookup[i];
                     if (p == null) continue;
-                    int z = ZoneOfPart(p.gameObject.name);
-                    if (z >= 0) partZones.Add((p, z));
+                    AddLegs(p.transform);
+                    int part = DamageRules.PartOf(p.gameObject.name);
+                    if (part < 0 || hull.Contains((p, part))) continue;
+                    hull.RemoveAll(h => h.part == part && h.unit == null);       // a new part in the place of one that is gone
+                    hull.Add((p, part));
                 }
             }
-            for (int z = 0; z < DmgZones.Length; z++) { zoneHp[z] = 100f; zoneDet[z] = false; }
-            for (int i = 0; i < partZones.Count; i++)
+            airframe.Clear();
+            for (int i = 0; i < hull.Count; i++)
             {
-                var (p, z) = partZones[i];
-                if (p == null || p.IsDetached()) { zoneHp[z] = 0f; zoneDet[z] = true; continue; }
-                float hp = Mathf.Clamp(p.hitPoints, 0f, 100f);
-                if (hp < zoneHp[z]) zoneHp[z] = hp;
+                var (unit, part) = hull[i];
+                if (unit == null || unit.IsDetached()) { airframe.Hp[part] = 0f; airframe.Off[part] = true; continue; }
+                airframe.Hp[part] = Mathf.Min(airframe.Hp[part], Mathf.Clamp(unit.hitPoints, 0f, 100f));
             }
-            for (int i = 0; i < engines.Count && i < 2; i++)
+            for (int i = 0; i < legs.Count; i++) if (legs[i].gear == null) airframe.Off[legs[i].part] = true;
+            for (int i = 0; i < 2; i++) { airframe.EngineFailed[i] = i < engines.Count && engFailed[i]; airframe.EngineDamaged[i] = i < engines.Count && engDamaged[i]; }
+        }
+
+        void AddLegs(Transform under)
+        {
+            foreach (var gear in under.GetComponentsInChildren<LandingGear>(true))
             {
-                int z = i == 0 ? ZEngL : ZEngR;
-                if (engFailed[i]) { zoneHp[z] = 0f; zoneDet[z] = true; }
-                else if (engDamaged[i] && zoneHp[z] > 65f) zoneHp[z] = 65f;
+                int part = DamageRules.Leg(gear.gameObject.name);
+                if (!legs.Contains((gear, part))) legs.Add((gear, part));
             }
+        }
+
+        string FaultValue(DamageFault f)
+        {
+            if (f.State == PartState.Gone) return "LOST";
+            if (f.State == PartState.Failed) return "FAIL";
+            bool smoking = DamageRules.Parts[f.Part].Kind == PartKind.Engine && airframe.EngineDamaged[f.Part - DamageRules.EngineLeft];
+            return smoking && f.Hp >= 65f ? "DMG" : Pct(Mathf.RoundToInt(f.Hp));        // the engine says it is damaged, its casing is not
+        }
+
+        void UpdateSystems()
+        {
+            Survey();
+            airframe.Assess();
 #if NXF_ARGUS
-            if (argus != null)
-            {
-                uint lost = 0;
-                DamageSide wing = DamageSide.None;
-                DamageSide engine = (engFailed[0] ? DamageSide.Left : 0) | (engFailed[1] ? DamageSide.Right : 0);
-                for (int z = 0; z < DmgZones.Length; z++)
-                {
-                    // Engine failure also marks the zone detached for the diagram.
-                    if (zoneDet[z] && !(z == ZEngL && engFailed[0]) && !(z == ZEngR && engFailed[1]))
-                        lost |= 1u << z;
-                    if (zoneHp[z] < 40f && DmgZones[z].StartsWith("Wing_", StringComparison.Ordinal))
-                        wing |= DmgZones[z].EndsWith("_L", StringComparison.Ordinal) ? DamageSide.Left : DamageSide.Right;
-                }
-                argus.ReportDamage(lost, engine, wing, LossLabels);
-            }
+            if (argus != null) argus.ReportDamage(airframe);
 #endif
-            for (int z = 0; z < DmgZones.Length; z++)
-            {
-                bool gone = zoneDet[z];
-                bool crit = gone || zoneHp[z] < 40f;
-                bool dmg = !crit && zoneHp[z] < 95f;
-                if (IM.TryGetValue(DmgZoneImg[z], out var zim)) zim.color = P[gone ? "redfill" : crit ? "red" : dmg ? "amber" : "grid"];       // a part that is gone shows dark red
-                Show(DmRim[z], crit || dmg);
-                if ((crit || dmg) && IM.TryGetValue(DmRim[z], out var rim)) rim.color = P[crit ? "red" : "amber"];
-            }
-            faultList.Clear();
-            for (int g = 0; g < DmgGroups.Length; g++)
-            {
-                float hp = 100f; bool det = false;
-                foreach (int z in DmgGroups[g]) { if (z < 0) continue; if (zoneHp[z] < hp) hp = zoneHp[z]; det |= zoneDet[z]; }
-                if (hp < 95f || det) faultList.Add((g, det ? 0f : hp, det));
-            }
-            // sort worst-first: lowest HP / a lost part first
-            for (int i = 1; i < faultList.Count; i++)
-            {
-                var it = faultList[i]; int j = i - 1;
-                while (j >= 0 && (it.hp < faultList[j].hp)) { faultList[j + 1] = faultList[j]; j--; }
-                faultList[j + 1] = it;
-            }
-            bool sound = faultList.Count == 0, critical = false;
-            Picture(sound);
+            if (picture != null) picture.Show(airframe);
+            var faults = airframe.Faults;
+            bool sound = faults.Count == 0, critical = airframe.Worst == DamageLevel.Critical;
             Txt("dm.none", sound ? "ALL NOMINAL" : "", "green");
             for (int k = 0; k < 3; k++)
             {
-                bool on = k < faultList.Count;
-                Show(DmRow[k], on); Show(DmTick[k], on); Show(DmBar[k], on);
-                if (!on) { Show(DmLvl[k], false); Txt(DmS[k], ""); Txt(DmV[k], ""); continue; }
-                var (g, hp, det) = faultList[k];
-                int ei = g == 1 ? 0 : g == 2 ? 1 : -1;                                       // engine groups carry the engine's own state
-                bool eFail = ei >= 0 && ei < engines.Count && engFailed[ei], eDmg = ei >= 0 && ei < engines.Count && engDamaged[ei];
-                float worst = 100f; bool partLost = false;
-                foreach (int z in DmgGroups[g]) { if (z < 0) continue; if (zoneHp[z] < worst) worst = zoneHp[z]; partLost |= zoneDet[z] && !((z == ZEngL || z == ZEngR) && eFail); }
-                bool crit = eFail || det || worst < 40f;
+                bool on = k < faults.Count, rest = k == 2 && faults.Count > 3;               // more than three: the last row counts the others
+                Show(DmRow[k], on); Show(DmTick[k], on);
+                float level = on && !rest && faults[k].State == PartState.Hurt ? Mathf.Clamp01(faults[k].Hp / 100f) : 0f;
+                Show(DmBar[k], on && !rest && faults[k].State == PartState.Hurt); Show(DmLvl[k], level > 0f);
+                if (!on) { Txt(DmS[k], ""); Txt(DmV[k], ""); continue; }
+                bool crit = faults[k].Level == DamageLevel.Critical;                          // sorted, so this is also the worst of the others
                 string col = crit ? "red" : "amber";
-                float level = eFail || partLost ? 0f : Mathf.Clamp01(worst / 100f);
-                Txt(DmS[k], DmgGroupLabel[g], "white");
-                Txt(DmV[k], eFail ? "FAIL" : partLost ? "LOST" : eDmg && worst >= 65f ? "DMG" : Pct(Mathf.RoundToInt(worst)), col);
+                Txt(DmS[k], rest ? DmMore[faults.Count - 2] : faults[k].Label, "white");
+                Txt(DmV[k], rest ? "" : FaultValue(faults[k]), col);
                 RectCol(DmRow[k], crit ? "redfill" : "panel", null);
                 RectCol(DmTick[k], col, null);
-                Show(DmLvl[k], level > 0f);
-                BoxSize(DmLvl[k], 25f * level, 3f);
+                BoxSize(DmLvl[k], (DmBarW - 2f) * level, 3f);
                 RectCol(DmLvl[k], col, null);
-            }
-            for (int g = 0; g < faultList.Count; g++)
-            {
-                var (grp, hp, det) = faultList[g];
-                critical |= det || hp < 40f || (grp == 1 && engines.Count > 0 && engFailed[0]) || (grp == 2 && engines.Count > 1 && engFailed[1]);
             }
             string word = sound ? "NOMINAL" : critical ? "CRITICAL" : "DAMAGED", edge = sound ? "mid" : critical ? "red" : "amber";
             Txt("dm.chip", word, edge);

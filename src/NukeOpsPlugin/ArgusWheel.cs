@@ -636,12 +636,8 @@ namespace NukeOps.NX
                 }
                 reportRounds[at] += stations[i].Ammo;
             }
-            var damaged = ArgusRules.DamageBanner(engineFailed, wingCritical);
-            if (damaged != null) damaged = damaged.Replace(" - RTB", "");
-            int lost = 0;
-            for (uint bits = lostParts; bits != 0; bits &= bits - 1) lost++;
             string hades = Talos.Hades == TalosHadesStatus.Off ? "HADES OFF" : Talos.Hades == TalosHadesStatus.LowCap ? ArgusRules.HadesLowCap : "HADES ON";
-            ReportText = ArgusWheelRules.Status(kg, capacity, kg <= Reserve && capacity > 0, damaged, lost,
+            ReportText = ArgusWheelRules.Status(kg, capacity, kg <= Reserve && capacity > 0, airframe?.Text(4), 0,
                 reportStores, reportRounds, count, State.Mode == ArgusMode.Standby ? null : hades);
             if (State.Mode != ArgusMode.Standby) ReportText += FlightSummary();
             ReportUntil = Time.unscaledTime + 6f;

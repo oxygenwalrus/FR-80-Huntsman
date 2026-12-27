@@ -39,28 +39,18 @@ namespace NukeOps.NX
                 BannerSeverity = bingo ? ArgusSeverity.Caution : ArgusSeverity.Nominal
             };
         }
-        internal static void Damage(ref ArgusState state, DamageSide engine, DamageSide wing, string loss)
+        /// <summary>banner: the damage that sends the aircraft home, or null (DamageReport.Banner). loss: what has just gone (DamagePulse).</summary>
+        internal static void Damage(ref ArgusState state, string banner, string loss)
         {
             if (state.Mode != ArgusMode.Full && state.Mode != ArgusMode.Combat) return;
             state.PulseDamagePanel = loss != null;
             state.DamageText = loss;
-            if (engine == DamageSide.None && wing == DamageSide.None) return;
+            if (banner == null) return;
             state.RtbActive = true;
             state.BannerSeverity = ArgusSeverity.Critical;
-            state.BannerText = DamageBanner(engine, wing);
+            state.BannerText = banner;
             state.RtbReason = state.BannerText;
             if (loss == state.BannerText) state.DamageText = null;
-        }
-
-        internal static string DamageBanner(DamageSide engine, DamageSide wing)
-        {
-            // The MFD's words: engines "ENG L / ENG R" with OK / DAMAGED / FAILED, wings as the damage page names them.
-            if (engine != DamageSide.None)
-                return engine == DamageSide.Left ? "ENG L FAILED - RTB" :
-                    engine == DamageSide.Right ? "ENG R FAILED - RTB" : "ENG L+R FAILED - RTB";
-            if (wing == DamageSide.None) return null;
-            return wing == DamageSide.Left ? "L WING DAMAGED - RTB" :
-                wing == DamageSide.Right ? "R WING DAMAGED - RTB" : "L+R WING DAMAGED - RTB";
         }
 
         internal static float RelativeHeading(float destination, float view) =>
@@ -153,43 +143,6 @@ namespace NukeOps.NX
             source = owner;
             key = value;
             return text = composed;
-        }
-    }
-
-    [System.Flags]
-    internal enum DamageSide : byte { None = 0, Left = 1, Right = 2, Both = 3 }
-
-    internal struct DamagePulse
-    {
-        uint previous;
-        DamageSide previousEngine, previousWing;
-        uint recent;
-        DamageSide recentEngine, recentWing;
-        float until;
-        internal string Update(uint lost, DamageSide engine, DamageSide wing, string[] labels, float now)
-        {
-            uint added = lost & ~previous;
-            var newEngine = engine & ~previousEngine;
-            var newWing = wing & ~previousWing;
-            previous = lost;
-            previousEngine = engine;
-            previousWing = wing;
-            if (added != 0 || newEngine != 0 || newWing != 0)
-            {
-                until = now + 4f;
-                recent = added;
-                recentEngine = newEngine == 0 ? 0 : engine;
-                recentWing = newWing == 0 ? 0 : wing;
-            }
-            if (now >= until) return null;
-            recent &= lost;
-            recentEngine &= engine;
-            recentWing &= wing;
-            if (recent == 0) return ArgusRules.DamageBanner(recentEngine, recentWing);
-            if ((recent & (recent - 1)) != 0) return "MULTIPLE PARTS LOST";
-            int index = 0;
-            for (uint bit = recent; (bit >>= 1) != 0;) index++;
-            return labels[index];
         }
     }
 

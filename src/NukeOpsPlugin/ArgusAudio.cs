@@ -436,7 +436,7 @@ namespace NukeOps.NX
         internal Aircraft Jet => aircraft;
         internal DamageSide EngineSide => engineFailed;
         internal DamageSide WingSide => wingCritical;
-        internal uint LostParts => lostParts;
-        internal string LossLabel(int index) => lossLabels != null && index < lossLabels.Length ? lossLabels[index] : null;
+        internal DamageSide NoWing => airframe != null ? airframe.NoWing : DamageSide.None;
+        internal ulong LostParts => lostParts;
     }
 }

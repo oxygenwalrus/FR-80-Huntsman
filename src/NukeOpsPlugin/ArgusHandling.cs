@@ -30,7 +30,7 @@ namespace NukeOps.NX
     {
         readonly FcsParams clean = new FcsParams();
         readonly List<(UnitPart part, int zone)> parts = new List<(UnitPart, int)>();
-        readonly float[] loss = new float[31];
+        readonly float[] loss = new float[DamageRules.Count];
         int observed;
         float sample, left, right, engine, structure, leading, phase;
         internal float Sensor, Trim, Rate = 1, Slide, MaxAlpha, MaxG, Corner, Alpha, G, Split;
@@ -71,7 +71,7 @@ namespace NukeOps.NX
                 foreach (var part in ac.partLookup)
                 {
                     if (part == null) continue;
-                    int z = HuntsmenScreenLogic.ZoneOfPart(part.name);
+                    int z = DamageRules.PartOf(part.name);
                     if (z >= 0 && z != 2 && !parts.Contains((part,z))) parts.Add((part, z));
                 }
             }

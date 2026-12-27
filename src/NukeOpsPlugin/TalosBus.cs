@@ -23,9 +23,10 @@ namespace NukeOps.NX
                 if (runway != null && runway.Landing && runway.Start != null && runway.End != null && runway.IsSuitable(query)) return true;
             return false;
         }
-        DamageSide engineFailed, wingCritical;
-        string[] lossLabels;
-        uint lostParts;
+        DamageReport airframe;                  // the damage page's own; null until its first look
+        DamageSide engineFailed => airframe != null ? airframe.Engines : DamageSide.None;
+        DamageSide wingCritical => airframe != null ? airframe.Wings : DamageSide.None;
+        ulong lostParts => airframe != null ? airframe.Lost : 0;
         DamagePulse pulse;
         TextCache routeText;
         AdvisoryTransition damage;
@@ -125,13 +126,7 @@ namespace NukeOps.NX
 
         void OnDisable() => Clear();
 
-        internal void ReportDamage(uint lost, DamageSide engine, DamageSide wing, string[] labels)
-        {
-            lossLabels = labels;
-            lostParts = lost;
-            engineFailed = engine;
-            wingCritical = wing;
-        }
+        internal void ReportDamage(DamageReport report) => airframe = report;
 
         void Navigate(ref ArgusState state, float now)
         {
@@ -239,8 +234,8 @@ namespace NukeOps.NX
                     }
                 }
                 var state = ArgusRules.Fuel(current, kg, capacity, Reserve);
-                var loss = pulse.Update(lostParts, engineFailed, wingCritical, lossLabels, now);
-                ArgusRules.Damage(ref state, engineFailed, wingCritical, loss);
+                var loss = pulse.Update(airframe, now);
+                ArgusRules.Damage(ref state, airframe?.Banner, loss);
                 Home(ref state);
                 Navigate(ref state, now);
                 Route(ref state);

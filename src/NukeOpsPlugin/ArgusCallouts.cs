@@ -17,7 +17,7 @@ namespace NukeOps.NX
         float nextWatch, nextLaunch;
         bool hadWeapons, hadStores;
         DamageSide engineSaid, wingSaid;
-        uint lostSaid;
+        ulong lostSaid;
         bool burning;
         bool doomed;
         Excursion flaresOut, aoa, overG, slow, sink, fuelLow, flaresLow, empty, gunsOnly;
@@ -72,7 +72,7 @@ namespace NukeOps.NX
             // no wings, or no engines with the ground coming: there is no flying it home
             const DamageSide both = DamageSide.Left | DamageSide.Right;
             doomed = airborne && !ac.HasEjected()
-                && ((bus.WingSide & both) == both || ((bus.EngineSide & both) == both && ac.radarAlt < 600f && ac.rb.velocity.y < -15f));
+                && (bus.NoWing == both || ((bus.EngineSide & both) == both && ac.radarAlt < 600f && ac.rb.velocity.y < -15f));
         }
 
         void WatchDamage(TalosBus bus, float now)
@@ -90,13 +90,11 @@ namespace NukeOps.NX
             if ((wing & ~wingSaid) != 0)
                 damageQueue.Enqueue(wing == DamageSide.Left ? Tone.WingLeft : wing == DamageSide.Right ? Tone.WingRight : Tone.Wings);
             wingSaid = wing;
-            uint fresh = bus.LostParts & ~lostSaid;
+            ulong fresh = bus.LostParts & ~lostSaid;
             lostSaid = bus.LostParts;
             for (int i = 0; fresh != 0; i++, fresh >>= 1)
             {
-                var name = (fresh & 1u) != 0 ? bus.LossLabel(i) : null;
-                if (name == null || !(name.Contains("ELEVON") || name.Contains("RUDDER") || name.Contains("SLAT") || name.Contains("CANARD")
-                    || name.Contains("FLAP") || name.Contains("STAB"))) continue;
+                if ((fresh & 1) == 0 || !(DamageRules.Parts[i].Kind == PartKind.Surface || DamageRules.Parts[i].Kind == PartKind.Slat)) continue;
                 damageQueue.Enqueue(Tone.Controls);
                 break;
             }
