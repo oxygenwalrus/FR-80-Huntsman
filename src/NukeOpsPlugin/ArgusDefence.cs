@@ -181,7 +181,7 @@ namespace NukeOps.NX
                 var m = inboundSorted[i];
                 ref var t = ref incomingSorted[i];
                 t.Seeker = m.GetSeekerType();
-                if (t.Seeker == "IR") t.DircmCover = dircm.Cover(m, kit.DircmFree);
+                if (t.Seeker == "IR") { t.DircmCover = dircm.Cover(m, kit.DircmFree); t.DircmHad = dircm.Had(m, now); }
                 t.SeekerLit = m.seekerMode != Missile.SeekerMode.passive;
                 if (t.Seeker == "ARH" || t.Seeker == "SARH")
                 {

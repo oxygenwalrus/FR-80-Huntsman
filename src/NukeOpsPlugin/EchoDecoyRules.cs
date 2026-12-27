@@ -12,6 +12,7 @@ namespace NukeOps.NX
         public float sagM;
         public float destroyRadiusM;       // a captured missile passing this close sets off its warhead on the decoy
         public float burstRadiusM;         // a captured missile bursting by its own fuse this close destroys the decoy
+        public float memoryS;              // how long missiles close behind fly on to where a destroyed decoy was
         public float minTimeToGoS;
         public float maxCaptureRangeM;
         public float clearanceM;           // how far from the jet the missile's new path must pass for the decoy to take it

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using BepInEx.Configuration;
 using HarmonyLib;
 using UnityEngine;
@@ -10,8 +11,11 @@ namespace NukeOps.NX
         static readonly System.Reflection.FieldInfo source = AccessTools.Field(typeof(IRSeeker), "IRTarget");
         static readonly System.Reflection.FieldInfo resistance = AccessTools.Field(typeof(IRSeeker), "flareRejectionCurrent");
         static readonly System.Reflection.MethodInfo lose = AccessTools.Method(typeof(IRSeeker), "LoseLock", System.Type.EmptyTypes);
+        static readonly System.Reflection.FieldInfo drift = AccessTools.Field(typeof(IRSeeker), "driftError");
+        const float ThrowM = 150f;      // how far off a broken missile's aim is thrown
         readonly Transform[] heads = new Transform[3];
-        readonly DircmTrack[] tracks = new DircmTrack[3];
+        readonly Dictionary<int, DircmTrack> tracks = new Dictionary<int, DircmTrack>();
+        readonly List<int> stale = new List<int>();
         Aircraft owner;
         bool failed;
         int retries;
@@ -23,6 +27,8 @@ namespace NukeOps.NX
                 "IR lock disruption using the dorsal and ventral heads while ARGUS is active. Independent of auto flares. Online only if the host allows automation; the host runs it for players who joined."), "dircm");
             if (source == null || resistance == null || lose == null)
                 Plugin.Log.LogWarning("DIRCM unavailable: IR seeker API changed");
+            else if (drift == null || drift.FieldType != typeof(Vector3))
+                Plugin.Log.LogWarning("DIRCM breaks locks but cannot throw the aim off: IR seeker API changed");
         }
 
         internal byte Ready(Aircraft ac)
@@ -37,7 +43,7 @@ namespace NukeOps.NX
                 retryAt=Time.time+1f;
                 owner = ac;
                 heads[0] = heads[1] = heads[2] = null;
-                tracks[0] = tracks[1] = tracks[2] = default;
+                tracks.Clear();
                 if (BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue("nomad.ewarsensors2080", out var mod)
                     && mod.Instance && mod.Instance.GetType().Assembly.GetType("EwarSensors2080.DircmTurretDriver") != null)
                 {
@@ -91,6 +97,21 @@ namespace NukeOps.NX
             return mask;
         }
 
+        /// <summary>Bit of the turret that is on this missile now; 0 none.</summary>
+        internal byte Had(Missile m, float now) =>
+            m && tracks.TryGetValue(m.GetInstanceID(), out var t) && now - t.AimedAt <= DircmTrack.HeldS ? t.Head : (byte)0;
+
+        // A blind missile flies on to where it last saw the jet, and a jet flying straight can still be there when it arrives. So the
+        // glare also throws its aim off, across its path and to the belly side: a pull takes the jet the other way.
+        void ThrowOff(IRSeeker ir, Missile m)
+        {
+            if (drift == null || drift.FieldType != typeof(Vector3)) return;
+            var path = m.transform.forward * m.speed - (owner.rb ? owner.rb.velocity : Vector3.zero);
+            var side = Vector3.ProjectOnPlane(-owner.transform.up, path);
+            if (side.sqrMagnitude < .01f) side = Vector3.ProjectOnPlane(-owner.transform.forward, path);
+            drift.SetValue(ir, side.normalized * ThrowM);
+        }
+
         internal int Fire(float now, Missile[] missiles, Call[] calls, int count)
         {
             int active = 0;
@@ -105,14 +126,25 @@ namespace NukeOps.NX
                     var supply = owner.GetPowerSupply();
                     if (!ir || supply == null || supply.GetCharge() < .1f) continue;
                     var mount=owner.GetComponent<DazzlerMotion>();
-                    if(!mount || !mount.Aim(i,m) || supply.DrawPower(4f)<3f) continue;
-                    active |= 1 << i;
-                    if (!tracks[i].Illuminate(m.GetInstanceID(), now, Vector3.Distance(heads[i].position, m.transform.position),
-                        (float)resistance.GetValue(ir))) continue;
-                    // Same two operations as the game's terrain occlusion path. Leave inertial guidance intact.
+                    if (!mount) continue;
+                    int id = m.GetInstanceID();
+                    tracks.TryGetValue(id, out var track);
+                    track.Head = (byte)(1 << i);
+                    track.AimedAt = now;
+                    bool broken = false;
+                    if (mount.Aim(i,m) && supply.DrawPower(4f) >= 3f)
+                    {
+                        active |= 1 << i;
+                        broken = track.Illuminate(now, Vector3.Distance(heads[i].position, m.transform.position),
+                            (float)resistance.GetValue(ir));
+                    }
+                    tracks[id] = track;
+                    if (!broken) continue;
+                    // The first two operations are the game's own terrain occlusion path.
                     lose.Invoke(ir, null);
                     source.SetValue(ir, null);
-                    tracks[i] = default;
+                    ThrowOff(ir, m);
+                    tracks.Remove(id);
                     Plugin.Log.LogInfo($"DIRCM BREAK head={i} missile={m.GetInstanceID()}");
                 }
             }
@@ -121,7 +153,9 @@ namespace NukeOps.NX
                 failed = true;
                 Plugin.Log.LogWarning("DIRCM disabled: " + ex);
             }
-            for (int i=0; i<heads.Length; ++i) if ((active & (1<<i)) == 0) tracks[i] = default;
+            stale.Clear();
+            foreach (var kv in tracks) if (now - kv.Value.AimedAt > DircmTrack.FadeS) stale.Add(kv.Key);
+            foreach (int id in stale) tracks.Remove(id);
             return active;
         }
     }

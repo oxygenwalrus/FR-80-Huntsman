@@ -48,7 +48,7 @@ namespace NukeOps.NX
             if (!On)
             {
                 foreach (var d in ByAircraft.Values)
-                    if (d != null) d.Cut("disabled");
+                    if (d != null) d.Stop("disabled");
             }
         }
 
@@ -110,6 +110,7 @@ namespace NukeOps.NX
                     ["sag_m"]="3.5",
                     ["destroy_radius_m"]="12.0",
                     ["burst_radius_m"]="30.0",
+                    ["memory_s"]="2.5",
                     ["min_time_to_go_s"]="1.5",
                     ["max_capture_range_m"]="18000.0",
                     ["clearance_m"]="30.0",
@@ -156,7 +157,7 @@ namespace NukeOps.NX
             if (Captured.Count == 0 || !On || __instance == null || seekerMissile == null) return;
             var m = seekerMissile(__instance);
             if (m == null || m.disabled) return;
-            if (!Captured.TryGetValue(m, out var drv) || drv == null || !drv.IsTowed) return;
+            if (!Captured.TryGetValue(m, out var drv) || drv == null || !(drv.IsTowed || drv.OnMemory(m))) return;
             drv.SteerCapturedMissile(m);
         }
 
@@ -209,7 +210,7 @@ namespace NukeOps.NX
 
 
         static readonly string[] Keys = {
-            "tow_length_m", "deploy_speed_mps", "sag_m", "destroy_radius_m", "burst_radius_m",
+            "tow_length_m", "deploy_speed_mps", "sag_m", "destroy_radius_m", "burst_radius_m", "memory_s",
             "min_time_to_go_s", "max_capture_range_m", "clearance_m", "hold_clearance_m",
             "capture_chance", "jam_tolerance_weight", "home_on_jam_bonus",
             "count_per_sortie", "assess_interval_s", "open_deg", "open_speed", "close_speed",
@@ -233,6 +234,7 @@ namespace NukeOps.NX
                         sagM = F("sag_m"),
                         destroyRadiusM = F("destroy_radius_m"),
                         burstRadiusM = F("burst_radius_m"),
+                        memoryS = F("memory_s"),
                         minTimeToGoS = F("min_time_to_go_s"),
                         maxCaptureRangeM = F("max_capture_range_m"),
                         clearanceM = F("clearance_m"),
@@ -310,6 +312,16 @@ namespace NukeOps.NX
         // Where each captured missile was relative to the decoy at the last physics step.
         readonly Dictionary<Missile,Vector3> passing=new Dictionary<Missile,Vector3>(MaxMissiles);
         bool burstOnDecoy;
+        // Seeker memory: when a missile destroys the decoy, the ones close behind it fly on to where it was, along its last course,
+        // for memoryS (as the game's own radar seekers coast on the last known position). The unseen body carries their aim and fuse.
+        GameObject ghostObj;
+        Transform ghostBody;
+        Rigidbody ghostRb;
+        GlobalPosition ghostAt;      // survives a floating-origin jump
+        Vector3 ghostVel;
+        float ghostUntil;
+        readonly List<Missile> onMemory=new List<Missile>(MaxMissiles);
+        internal bool OnMemory(Missile m) => onMemory.Count>0 && ghostBody && onMemory.Contains(m);
         internal bool Resisted(Missile m) => m && fooled.TryGetValue(m,out bool taken) && !taken;
         // A captured missile flies on the decoy's signal. When a notch or the jammer makes it lose the aircraft, the game clears its
         // target; it stays with the decoy. Only a missile sent after somebody else is let go.
@@ -317,7 +329,7 @@ namespace NukeOps.NX
         // Only a successful seeker callback confirms a redirect. An assessment
         // roll alone (or the line being out) is not confirmation.
         readonly Dictionary<Missile,float> redirects=new Dictionary<Missile,float>(MaxMissiles);
-        internal bool Holding(Missile m) => IsTowed && m && !m.disabled && Aircraft &&
+        internal bool Holding(Missile m) => m && !m.disabled && Aircraft && (IsTowed || OnMemory(m)) &&
             Ours(m) && redirects.TryGetValue(m,out var stamp) &&
             Time.time-stamp<=.45f && EchoDecoy.IsCapturedBy(m,this);
         internal int Held {
@@ -452,7 +464,7 @@ namespace NukeOps.NX
             catch (Exception e)
             {
                 broken = true;
-                Cut("driver error");
+                Stop("driver error");
                 Plugin.Log.LogError("ECHO failed (disabled for this aircraft): " + e.Message);
             }
         }
@@ -461,11 +473,12 @@ namespace NukeOps.NX
         {
             if (Aircraft == null || Aircraft.disabled || !(Aircraft.LocalSim || Served) || !EchoDecoy.On)
             {
-                Cut("inactive");
+                Stop("inactive");
                 return;
             }
 
             Track(dt);
+            StepMemory(dt, now);
             if (IsTowed && (!activeAnchor || !(GameManager.IsLocalAircraft(Aircraft) || Served) || !Aircraft.rb))
             { Cut("station lost"); return; }
             if (!IsTowed) return;
@@ -525,7 +538,7 @@ namespace NukeOps.NX
                 if (!taken) continue;
                 EchoDecoy.MarkCaptured(m, this);
                 activeCaptured.Add(m);
-                DivertFuse(m);
+                DivertFuse(m, decoyBody, decoyRb);
                 Plugin.Log.LogInfo($"ECHO captured {m.name} at {dist:F0} m, {dist / closing:F1} s");
             }
         }
@@ -675,32 +688,96 @@ namespace NukeOps.NX
             {
                 var m = activeCaptured[i];
                 if (m == null || m.disabled) continue;
-                Vector3 at = m.transform.position - decoyPosWorld;
-                if (!passing.TryGetValue(m, out var was)) was = at;
-                passing[m] = at;
-                if (EchoDecoyRules.ClosestPass(was.x, was.y, was.z, at.x, at.y, at.z) > Cfg.p.destroyRadiusM) continue;
+                if (!Reached(m, decoyPosWorld)) continue;
                 activeCaptured.RemoveAt(i);
-                original.Remove(m);                                  // its fuse is not given back to the aircraft
-                Release(m);
-                m.SetProxyFuse(null, null);
-                if (m.LocalSim) m.Detonate(m.rb ? m.rb.velocity : m.transform.forward * m.speed, false, false);
+                SetOff(m);
                 Cut("decoy hit");
                 return;
             }
         }
 
+        bool Reached(Missile m, Vector3 body)
+        {
+            Vector3 at = m.transform.position - body;
+            if (!passing.TryGetValue(m, out var was)) was = at;
+            passing[m] = at;
+            return EchoDecoyRules.ClosestPass(was.x, was.y, was.z, at.x, at.y, at.z) <= Cfg.p.destroyRadiusM;
+        }
+
+        void SetOff(Missile m)
+        {
+            original.Remove(m);                                      // its fuse is not given back to the aircraft
+            Release(m);
+            m.SetProxyFuse(null, null);
+            if (m.LocalSim) m.Detonate(m.rb ? m.rb.velocity : m.transform.forward * m.speed, false, false);
+        }
+
+        // The decoy has just been destroyed: hide it and leave it flying for the captured missiles that get there within memoryS.
+        // The others are let go now, while there is still time for the spare.
+        void StartMemory()
+        {
+            EndMemory();
+            for (int i = activeCaptured.Count - 1; i >= 0; i--)
+            {
+                var m = activeCaptured[i];
+                if (m == null || m.disabled) continue;
+                Vector3 from = m.transform.position - decoyPosWorld;
+                float dist = from.magnitude, closing = dist > .01f ? -Vector3.Dot(from, m.transform.forward * m.speed - decoyVelWorld) / dist : 0f;
+                if (closing <= 0f || dist > closing * Cfg.p.memoryS) continue;
+                onMemory.Add(m);
+                activeCaptured.RemoveAt(i);
+            }
+            if (onMemory.Count == 0) return;
+            ghostObj = decoyObj; ghostBody = decoyBody; ghostRb = decoyRb; ghostVel = decoyVelWorld;
+            ghostAt = decoyPosWorld.ToGlobalPosition();
+            ghostUntil = Time.timeSinceLevelLoad + Cfg.p.memoryS + 1f;   // they are slowing down, so they get there a little later
+            decoyObj = null;                                         // Cut leaves it alone
+            foreach (var r in ghostObj.GetComponentsInChildren<Renderer>(true)) r.enabled = false;
+            Plugin.Log.LogInfo($"ECHO {onMemory.Count} more missile(s) following the destroyed decoy");
+        }
+
+        void StepMemory(float dt, float now)
+        {
+            if (!ghostBody) { if (onMemory.Count > 0) EndMemory(); return; }
+            ghostAt += ghostVel * dt;
+            Vector3 at = ghostAt.ToLocalPosition();
+            if ((at - ghostBody.position).sqrMagnitude > 2500f) ghostRb.position = at; else ghostRb.MovePosition(at);
+            for (int i = onMemory.Count - 1; i >= 0; i--)
+            {
+                var m = onMemory[i];
+                bool gone = m == null || m.disabled || !Ours(m);
+                if (!gone && !Reached(m, at)) continue;
+                onMemory.RemoveAt(i);
+                if (gone) Release(m); else SetOff(m);
+            }
+            if (onMemory.Count == 0 || now >= ghostUntil) EndMemory();
+        }
+
+        void EndMemory()
+        {
+            for (int i = 0; i < onMemory.Count; i++) Release(onMemory[i]);
+            onMemory.Clear();
+            if (ghostObj) Destroy(ghostObj);
+            ghostObj = null; ghostBody = null; ghostRb = null;
+        }
+
+        internal void Stop(string why) { EndMemory(); Cut(why); }
+
         // Called while the missile is still inside its own step, so only noted here; the next Tick removes the decoy.
         internal void CapturedBurst(Missile m)
         {
-            if (IsTowed && (m.transform.position - decoyPosWorld).magnitude <= Cfg.p.burstRadiusM) burstOnDecoy = true;
+            if (IsTowed && !OnMemory(m) && (m.transform.position - decoyPosWorld).magnitude <= Cfg.p.burstRadiusM) burstOnDecoy = true;
         }
 
         internal void SteerCapturedMissile(Missile m)
         {
-            if (m == null || decoyBody == null || !Aircraft || !Ours(m)) return;
+            if (m == null || !Aircraft || !Ours(m)) return;
+            bool memory = OnMemory(m);
+            var body = memory ? ghostBody : decoyBody;
+            if (body == null) return;
             // A native seeker can reassign its fuse on reacquisition.
-            DivertFuse(m);
-            m.SetAimpoint(decoyBody.GlobalPosition(), decoyVelWorld);
+            DivertFuse(m, body, memory ? ghostRb : decoyRb);
+            m.SetAimpoint(body.GlobalPosition(), memory ? ghostVel : decoyVelWorld);
             redirects[m]=LastRedirect=Time.time;
         }
 
@@ -709,13 +786,13 @@ namespace NukeOps.NX
         static readonly System.Reflection.FieldInfo fuseTarget=AccessTools.Field(fuse.FieldType,"targetTransform");
         static readonly System.Reflection.FieldInfo fuseBody=AccessTools.Field(fuse.FieldType,"targetRB");
         readonly Dictionary<Missile,(Transform target,Rigidbody rb)> original=new Dictionary<Missile,(Transform,Rigidbody)>();
-        void DivertFuse(Missile m)
+        void DivertFuse(Missile m, Transform body, Rigidbody rb)
         {
             var f=fuse.GetValue(m);
-            if(f==null || !(fuseTarget.GetValue(f) is Transform old) || !old || old == decoyBody)return;
+            if(f==null || !(fuseTarget.GetValue(f) is Transform old) || !old || old == body)return;
             original[m]=(old,fuseBody.GetValue(f) as Rigidbody);
-            fuseTarget.SetValue(f,decoyBody);
-            fuseBody.SetValue(f,decoyRb);
+            fuseTarget.SetValue(f,body);
+            fuseBody.SetValue(f,rb);
         }
         void Release(Missile m)
         {
@@ -728,7 +805,8 @@ namespace NukeOps.NX
                 original.Remove(m);
                 if(m){
                     var f=fuse.GetValue(m);
-                    if(f!=null && ReferenceEquals(fuseTarget.GetValue(f),decoyBody)){
+                    var now=f!=null ? fuseTarget.GetValue(f) : null;
+                    if(now!=null && (ReferenceEquals(now,decoyBody) || ReferenceEquals(now,ghostBody))){
                         fuseTarget.SetValue(f,saved.target);
                         fuseBody.SetValue(f,saved.rb);
                     }
@@ -741,6 +819,7 @@ namespace NukeOps.NX
             Hit=why=="decoy hit"; EndUntil=Time.time+2f; Closing=0; burstOnDecoy=false;
             if(Hit)hitUntil=EndUntil;
             Plugin.Log.LogInfo($"ECHO released ({why}); {Remaining} remaining");
+            if(Hit)StartMemory();
             ReleaseAll();
             if (decoyObj != null) Destroy(decoyObj);
             decoyObj = null;
@@ -759,10 +838,11 @@ namespace NukeOps.NX
             activeCaptured.Clear();
         }
 
-        void OnDisable() => Cut("disabled");
+        void OnDisable() => Stop("disabled");
 
         void OnDestroy()
         {
+            EndMemory();
             ReleaseAll();
             if (decoyObj != null) Destroy(decoyObj);
             if (!ReferenceEquals(Aircraft,null)) EchoDecoy.ByAircraft.Remove(Aircraft);

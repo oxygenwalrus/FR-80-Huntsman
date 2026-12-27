@@ -12,6 +12,7 @@ namespace NukeOps.NX
         readonly Dictionary<Aircraft, HuntsmanDircm> served = new Dictionary<Aircraft, HuntsmanDircm>();
         readonly List<Aircraft> gone = new List<Aircraft>();
         Missile[] missiles = new Missile[0];
+        readonly List<(float Range, Missile M, byte Cover, byte Had)> seen = new List<(float, Missile, byte, byte)>();
         readonly Missile[] shot = new Missile[3];
         readonly Call[] calls = new Call[3];
         float next, find;
@@ -61,21 +62,25 @@ namespace NukeOps.NX
                 var dircm = kv.Value;
                 byte free = dircm.Ready(ac);
                 if (free == 0) continue;
-                int count = 0;
+                seen.Clear();
+                byte held = 0;
                 foreach (var m in missiles)
                 {
-                    if (count >= calls.Length) break;
                     byte cover = dircm.Cover(m, free);
                     if (cover == 0) continue;
-                    for (int head = 0; head < 3; head++)
-                    {
-                        if ((cover & (1 << head)) == 0) continue;
-                        shot[count] = m;
-                        calls[count] = new Call { Turret = head, Do = Act.Dircm };
-                        count++;
-                        free &= (byte)~(1 << head);
-                        break;
-                    }
+                    byte had = (byte)(dircm.Had(m, now) & cover);
+                    held |= had;
+                    seen.Add(((m.transform.position - ac.transform.position).sqrMagnitude, m, cover, had));
+                }
+                seen.Sort((x, y) => x.Range.CompareTo(y.Range));         // nearest first
+                int count = 0;
+                foreach (var s in seen)
+                {
+                    int head = DircmTrack.Pick(free, s.Cover, s.Had, held);
+                    if (head < 0) continue;
+                    shot[count] = s.M;
+                    calls[count++] = new Call { Turret = head, Do = Act.Dircm };
+                    free &= (byte)~(1 << head);
                 }
                 dircm.Fire(now, shot, calls, count);
             }

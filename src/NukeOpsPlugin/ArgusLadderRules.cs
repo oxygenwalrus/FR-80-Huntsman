@@ -47,6 +47,7 @@ namespace NukeOps.NX
         internal bool LaserHas;          // HADES is burning it now
         internal float LaserIn;          // seconds until it is inside the laser's range (0: inside now)
         internal byte DircmCover;        // bit per DIRCM turret that can see it
+        internal byte DircmHad;          // bit of the DIRCM turret that is on it now
     }
 
     internal struct Kit
@@ -86,13 +87,13 @@ namespace NukeOps.NX
         internal const int Max = 8;
         internal const float AdviseTime = 20f, BreakTime = 2.5f, AllInTime = 6f, AllInLast = 3.5f, AllInBreak = 4f, LaserSeconds = 2f, LaserLeft = 1f,
             NotWorkingLead = 3f, OverrunLead = 2f, MoveGrace = 1.5f, DecoyGrace = 1.5f, WorksBelow = 0.5f, FailsAbove = 0.8f,
-            EchoDeployAt = 30f, EchoDeployMin = 3f, DircmAt = 12f, DircmSlack = 2f,
+            EchoDeployAt = 30f, EchoDeployMin = 2.5f, DircmAt = 12f, DircmSlack = 2f, DircmGrace = 2f,
             CrowdWindow = 8f, KillShare = 0.3f, LaserGrace = 1f, HoldFirst = 8f, ChargeHold = 3f;
         internal const int CrowdSize = 3;
 
         // Ignored: the pilot did not fly the advice inside AllInTime; kept until they fly it, or the BREAK and the move took
         // turns every MoveGrace (the move's clock restarts when the break hides it).
-        struct Record { internal float DecoyAt, DecoyTtg, PlannedAt; internal bool Decoying, Ignored; }
+        struct Record { internal float DecoyAt, DecoyTtg, PlannedAt, DircmSince; internal bool Decoying, Ignored; }
 
         readonly Dictionary<int, Record> records = new Dictionary<int, Record>();
         readonly HashSet<int> seen = new HashSet<int>();
@@ -180,7 +181,8 @@ namespace NukeOps.NX
             // The laser's queue: free at `queue` seconds from now, after `kills` engagements.
             float queue = burning ? LaserLeft : 0f, laserDone = burning ? LaserLeft : float.PositiveInfinity;
             int kills = burning ? 1 : 0;
-            byte dircm = kit.DircmFree;
+            byte dircm = kit.DircmFree, held = 0;
+            for (int i = 0; i < count; i++) if (calls[i].Effect != Effect.Beaten) held |= (byte)(list[i].DircmHad & list[i].DircmCover);
             bool echoSpent = false;
             for (int k = 0; k < count; k++)
             {
@@ -229,22 +231,17 @@ namespace NukeOps.NX
                 float lead = (failing ? NotWorkingLead : 0f) + (overrun ? OverrunLead : 0f);
                 bool heat = Heat(m), radar = Radar(m);
                 int turret = -1;
-                if (heat && (dircm & m.DircmCover) != 0 && (ttg <= DircmAt || failing))
-                {
-                    byte free = (byte)(dircm & m.DircmCover);
-                    turret = 0;
-                    while ((free & (1 << turret)) == 0) turret++;
-                    dircm &= (byte)~(1 << turret);
-                    act |= Act.Dircm;
-                }
+                if (heat && (ttg <= DircmAt || failing)) turret = DircmTrack.Pick(dircm, m.DircmCover, m.DircmHad, held);
                 float effective = Math.Max(0f, ttg - lead + (turret >= 0 && !failing ? DircmSlack : 0f));
                 var due2 = AutoCmRules.Due(m.Seeker, effective, m.OnUs, m.SeekerLit, m.Notching, m.Hidden, m.Breaks);
                 if (due2 == Decoy.Flare && kit.Flares > 0) act |= Act.Flares;
                 // The jammer draws on the laser's capacitor: not for a missile the laser is about to take.
                 if (due2 == Decoy.Jam && kit.Jammer && !m.Captured && !laser) act |= Act.Jam;
                 // The tow goes out as soon as a radar missile is on its way, also head on: it cannot help there, but it is then
-                // already out when the pilot turns. Not for a missile that has seen through it.
-                bool echoOk = radar && kit.EchoAllowed && kit.EchoCharges > 0 && !kit.EchoOut && !echoSpent && !m.EchoResists;
+                // already out when the pilot turns. Not for a missile that has seen through it, nor for one still following the
+                // decoy that was just destroyed. EchoDeployMin is what the pay-out needs, and no longer than the decoy's memory_s:
+                // between the two a missile behind a destroyed decoy would get neither.
+                bool echoOk = radar && kit.EchoAllowed && kit.EchoCharges > 0 && !kit.EchoOut && !echoSpent && !m.EchoResists && !m.Captured;
                 if (echoOk && !laser && ttg >= EchoDeployMin && ttg <= EchoDeployAt) { act |= Act.Echo; echoSpent = true; }
 
                 // The last rungs: nothing is beating it and little time is left, the laser cannot get to it and it is close, it is
@@ -256,17 +253,16 @@ namespace NukeOps.NX
                     if (heat && kit.Flares > 0) act |= Act.Flares;
                     if (radar && kit.Jammer && !m.Captured) act |= Act.Jam;
                     if (echoOk && ttg >= EchoDeployMin && !echoSpent) { act |= Act.Echo; echoSpent = true; }
-                    if (heat && turret < 0 && (dircm & m.DircmCover) != 0)
-                    {
-                        byte free = (byte)(dircm & m.DircmCover);
-                        turret = 0;
-                        while ((free & (1 << turret)) == 0) turret++;
-                        dircm &= (byte)~(1 << turret);
-                        act |= Act.Dircm;
-                    }
+                    if (heat && turret < 0) turret = DircmTrack.Pick(dircm, m.DircmCover, m.DircmHad, held);
                     if (ttg <= AllInBreak) act |= Act.Break;
                 }
                 if (!working && ttg <= BreakTime) act |= Act.Break;       // the last resort needs nothing in the kit
+                if (turret >= 0)
+                {
+                    dircm &= (byte)~(1 << turret);
+                    act |= Act.Dircm;
+                    if (rec.DircmSince <= 0f) rec.DircmSince = now;
+                }
                 if (call.Plan == LaserPlan.Late && !working && ttg <= AllInTime) Saturated = true;
 
                 call.Do = act;
@@ -275,7 +271,8 @@ namespace NukeOps.NX
 
                 // The tow does not start this clock: it says itself what it holds (Captured, EchoResists), and from EchoDeployAt a long
                 // chase would average out to "slowing" and hide the break.
-                if ((act & (Act.Flares | Act.Jam | Act.Dircm)) != 0 && !rec.Decoying)
+                // A turret shows nothing until the lock goes, so its clock starts after the time it needs for that.
+                if (((act & (Act.Flares | Act.Jam)) != 0 || (turret >= 0 && now - rec.DircmSince >= DircmGrace)) && !rec.Decoying)
                 {
                     rec.Decoying = true; rec.DecoyAt = now; rec.DecoyTtg = ttg;
                 }
