@@ -2,6 +2,13 @@
 
 Version audited: 0.5.35 (commit `5c50572`). Date: 28 December 2026.
 
+**Status.** All seven faults and the simplification plan are now in the source, and the guide is written (`HUNTSMAN-GUIDE.html`). **None of it has been built against the game or flown.** What to check first is in `../RELEASE-NOTES-NEXT.md`. The text below describes 0.5.35 as it was, so its line numbers no longer match. Where the result differs from the plan:
+
+- `SWP -> MAUL` became `BEST WEAPON: MAUL` (not `BETTER:`), the same words as the wheel. An empty release says `NOTHING CHOSEN`, a refused switch `DID NOT SWITCH - STILL` and the weapon you still have.
+- The four defence switches stay visible under the new *Automatic defences* switch instead of behind Advanced. Its normal value, *Custom*, depends on them, so hiding them would hide what is on.
+- The defaults did not change (decision 2 is still open).
+- One more dead control turned up: every repeating alarm is a spoken one, so the alarm key and HUSH ALARM do nothing until the voice ships. The key is hidden from the settings menu. The radial menu entry remains.
+
 **Scope.** What the pilot sees, presses and is told by ARGUS (the assistant: visor, task wheel, weapon advice) and TALOS (the threat and missile-defence picture), prompted by player feedback. This is the audit and the simplification plan. The player guide comes after the decisions in section 6.
 
 **How it was checked.** By reading the plugin source. The defence planner (`ArgusLadderRules.cs`, `ArgusAutoCmRules.cs`) was also compiled and run against simulated missiles. The full plugin was **not** built or flown: it needs the game's own files, and the aircraft bundle is not in this repository. Each finding says how sure it is:
@@ -68,7 +75,7 @@ Two rarer cases show `SELECTED` although nothing visibly changes: the pick is th
 
 ### "Some kind of focus/priority thing we don't get"
 
-The name is misleading. FOCUS THREAT doesn't prioritise a target. It does not lock, choose a weapon, or steer the defences. It is a highlighter: it brackets one enemy **radar** and fades ground and friendly icons to 15 %. It works on radars only, and its confirmation, `FOCUS ON`, doesn't say what it picked.
+The name is misleading. FOCUS THREAT doesn't prioritise a target. It does not lock, choose a weapon, or steer the defences. It is a highlighter: it brackets one enemy **radar** and quiets the rest: ground and friendly icons fade to 15 %, and on the game's new 0.35 head-up display they disappear completely. It works on radars only, and its confirmation, `FOCUS ON`, doesn't say what it picked.
 
 ### "The target selection HUD"
 

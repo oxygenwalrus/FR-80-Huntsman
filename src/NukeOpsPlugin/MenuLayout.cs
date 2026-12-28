@@ -47,12 +47,12 @@ namespace NukeOps.NX
             new Item(Keys, "Expanded Visor Key", true, "Full visor while held"), new Item(Keys, "Deploy towed decoy", true),
             new Item(Keys, "Visor settings", true, "Visor settings page"), new Item(Keys, "Mod Config Key", true, "Open this menu in flight"),
             new Item(Keys, "Threat Isolation Focus Key", false, "Highlight radar"), new Item(Keys, "WSO Quick-Designate Key", false, "Lock the highlighted radar"),
-            new Item(Audio, "Warning Tones", true), new Item(Audio, "Voice Volume", true, "Warning volume"),
+            new Item(Audio, "Warning Tones", true, "ARGUS sounds"), new Item(Audio, "Voice Volume", true, "ARGUS sound volume"),
         };
 
-        // They only steer spoken lines. A release without the voice hides them rather than show switches that do nothing.
+        // They only steer spoken lines (every repeating alarm is one). A release without the voice hides them rather than show switches that do nothing.
         static readonly string[] SpokenOnly = { "Personality", "Contextual dialogue", "Flight milestones", "Degraded data calls", "Copilot subtitles",
-            "Ambient commentary", "Extra repetition suppression", "Dynamic urgency" };
+            "Ambient commentary", "Extra repetition suppression", "Dynamic urgency", "Acknowledge Alarm Key" };
 
         internal static void Apply(ConfigFile config)
         {
@@ -71,7 +71,7 @@ namespace NukeOps.NX
                         item.IsAdvanced = !Listed[i].Basic;
                         break;
                     }
-                if (!ArgusAudioRules.VoiceShipped && definition.Section == ArgusOptions.Crew && Array.IndexOf(SpokenOnly, definition.Key) >= 0) item.Browsable = false;
+                if (!ArgusAudioRules.VoiceShipped && Array.IndexOf(SpokenOnly, definition.Key) >= 0) item.Browsable = false;
                 tags.SetValue(entry.Description, new object[] { item });
             }
         }

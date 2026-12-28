@@ -59,39 +59,60 @@ The Huntsman carries a stealthy 1-megaton nuclear bomb of its own, one per aircr
 warhead from the airbase's nuclear stockpile. It has not been tested online. Up to 0.5.33 it was a separate add-on: an old `BepInEx\plugins\HuntsmanEvent.dll` is ignored and can be deleted.
 Details: `src/NukeOpsPlugin/Solstice/README.md`.
 
+## Flying it
+
+**New to the jet? Read the pilot's guide: `docs/HUNTSMAN-GUIDE.html`.** Download it and open it in a browser; it is one file and works offline. It explains the visor, the
+automatic defences and every word they show. It describes the version after 0.5.35.
+
+Keys, all changeable in the settings:
+
+| Key | What it does |
+|---|---|
+| Fourth mouse button | Tap: accept the offer on the visor. Hold: the task wheel (best weapon, lock threat, highlight radar, view, clear locks) |
+| Fifth mouse button (hold) | Full visor |
+| \` (left of 1) | Next view: all, air only, ground only, landing. Hold: automatic |
+| Z | See-through visor. Hold for its picture modes |
+| Insert, Shift + Insert | Release the towed decoy, cut its cable |
+| F9 | Visor settings page |
+| F6 | Mod settings in flight |
+
 ## Settings
 
 Press F1 in game with the BepInEx Configuration Manager, or edit `BepInEx\config\nukeops.huntsmen.cfg` after the first
-start. Section **Hades Missiles Defence**:
+start. The menu opens on the settings below; tick **Advanced settings** for the rest. The file keeps its own section names, given here in brackets where they differ.
 
-| Setting | Default | What it does |
-|---|---|---|
-| Automatic missile defence | **off** | The belly laser engages missiles fired at this aircraft (missiles only, no other targets). In multiplayer it stays off unless the host allows it (below). Manual use of the laser is unchanged. |
-| Long-range pulse laser | off | The pulse laser kills aircraft from up to 5 km and damages them up to 12 km. Off: it kills inside 2 km, and the damage falls off to nothing at 8 km. Online only the host's choice counts. |
-
-Section **M92 Kestrel**:
-
-| Setting | Default | What it does |
-|---|---|---|
-| Dart II optical fallback | off | Single player only. A Dart II that a flare drew off can find its target again by eye, if the target is ahead of it and in clear view. |
-
-Section **Quick switches**:
+**1. Start here**
 
 | Setting | Default | What it does |
 |---|---|---|
 | I like Nuclear Option | off | Flies the Huntsman as close to a stock aircraft as possible: none of our assistants, automation or visor. |
+| ARGUS and TALOS (`Enabled`) | on | The assistant as a whole. |
+| Show the ARGUS visor (`HMD Overlay`) | on | Off only hides it. Warnings on the cockpit screens and the automatic defences keep working. |
+| Calm visor (`Adaptive visor`) | on | Leaves optional detail out until you hold the fifth mouse button. |
 
-Section **Multiplayer (host)**, used only when you host:
+**2. Automatic defences**
+
+| Setting | Default | What it does |
+|---|---|---|
+| Automatic defences (`Quick switches`) | Custom | One switch over the four below. All: the jet works all of them. Off: none. Custom: each as its own switch says. |
+| Belly laser (HADES) (`Hades Missiles Defence`, `Automatic missile defence`) | **off** | The belly laser engages missiles fired at this aircraft (missiles only, no other targets). Manual use of the laser is unchanged. |
+| Towed decoy (ECHO) (`ECHO Towed Decoy`, `Automatic towed decoy`) | on | Releases a decoy against radar missiles. Two per sortie. |
+| Flares and jammer (`Auto flares and jammer`) | **off** | Presses the countermeasure button for you. Your own press wins. |
+| Turrets against heat missiles (DIRCM) (`Automatic DIRCM`) | on | Breaks the lock of heat seekers. |
+
+**3. Multiplayer (host)**, used only when you host
 
 | Setting | Default | What it does |
 |---|---|---|
 | Allow automation in multiplayer | **off** | Lets the automatic defences run online for every player with the mod. |
 | Everyone uses my settings | on | Players who joined use your choices for the big gameplay switches. |
 
-Section **Cockpit Screens**:
+Among the advanced settings:
 
 | Setting | Default | What it does |
 |---|---|---|
+| Long-range pulse laser | off | The pulse laser kills aircraft from up to 5 km and damages them up to 12 km. Off: it kills inside 2 km, and the damage falls off to nothing at 8 km. Online only the host's choice counts. |
+| Dart II optical fallback | off | Single player only. A Dart II that a flare drew off can find its target again by eye, if the target is ahead of it and in clear view. |
 | Custom radar screen | on | Uses the custom TAC map instead of the vanilla radar screen. Takes effect at once. |
 
 ## Multiplayer
@@ -134,7 +155,7 @@ that file extracted:
 dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.5.35 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false -p:IncludeSourceRevisionInInformationalVersion=false "-p:PathMap=<full path to src\NukeOpsPlugin>=src" "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER%3BNXF_HUNTSMEN_WEAPONS%3BNXF_ARGUS%3BNXF_ECHO"
 ```
 
-With the bundle from the 0.5.35 DLL this gives the released file, byte for byte. The version with fins is the same code with its own bundle and `-p:NxVersion=0.5.34`.
+At the 0.5.35 commit (`5c50572`), with the bundle from the 0.5.35 DLL, this gives the released file, byte for byte. The source here has moved on since. The version with fins is the same code with its own bundle and `-p:NxVersion=0.5.34`.
 
 
 ## AI assistance

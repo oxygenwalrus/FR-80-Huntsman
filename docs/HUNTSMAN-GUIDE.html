@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FR-80 Huntsman: pilot's guide</title>
+<style>
+:root{
+  --page:#eef1f2; --sheet:#ffffff; --ink:#12191d; --soft:#51606a; --rule:#c8d0d4; --head:#12191d;
+  --link:#0b5f8a; --key:#e4e9eb; --note:#e6f0f5; --note-edge:#0b5f8a; --warn:#fff3d6; --warn-edge:#c98500;
+  --green:#2cf25a; --yellow:#ffe12e; --orange:#ffb300; --red:#ff4a3d; --cyan:#4fe3ff; --glass:#17232d;
+  --display:"Bahnschrift","DIN Alternate","Barlow","Roboto Condensed","Arial Narrow",sans-serif;
+  --body:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --hud:"Cascadia Mono","Consolas","DejaVu Sans Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --page:#0e1316; --sheet:#151c20; --ink:#dfe6e9; --soft:#98a7b0; --rule:#2c383f; --head:#f3f7f8;
+  --link:#7cc7ee; --key:#263138; --note:#14252f; --note-edge:#4aa3cf; --warn:#2b2412; --warn-edge:#d99a1c; --glass:#0b1319;
+}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:1rem}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--page);color:var(--ink);font:1rem/1.6 var(--body)}
+a{color:var(--link)}
+a:focus-visible,input:focus-visible,button:focus-visible{outline:3px solid var(--link);outline-offset:2px}
+.wrap{max-width:74rem;margin:0 auto;padding:1.5rem 1rem 4rem;display:grid;gap:2rem}
+@media (min-width:62rem){.wrap{grid-template-columns:14rem minmax(0,1fr);padding:2rem 1.5rem 5rem}}
+nav ol{list-style:none;margin:0;padding:0;font-size:.95rem}
+nav li{border-top:1px solid var(--rule)}
+nav a{display:block;padding:.45rem 0;color:var(--ink);text-decoration:none}
+nav a:hover{color:var(--link);text-decoration:underline}
+nav p{font:600 1rem/1.3 var(--display);margin:0 0 .6rem;color:var(--soft)}
+@media (min-width:62rem){nav{position:sticky;top:2rem;align-self:start}}
+main{background:var(--sheet);border:1px solid var(--rule);padding:clamp(1.1rem,4vw,3rem);min-width:0}
+h1,h2,h3{font-family:var(--display);color:var(--head);line-height:1.15;text-wrap:balance;font-weight:600}
+h1{font-size:clamp(2rem,5vw,3.1rem);margin:0 0 .75rem}
+h2{font-size:1.75rem;margin:3.25rem 0 .75rem;padding-top:1rem;border-top:3px solid var(--head)}
+h3{font-size:1.2rem;margin:2rem 0 .5rem}
+p,ul,ol{max-width:68ch}
+p{margin:0 0 1rem}
+li{margin:.3rem 0}
+.lead{font-size:1.15rem}
+.meta{color:var(--soft);font-size:.92rem}
+.scroll{overflow-x:auto;margin:1rem 0 1.5rem}
+table{border-collapse:collapse;width:100%;font-size:.95rem;min-width:34rem}
+th,td{text-align:left;vertical-align:top;padding:.55rem .8rem .55rem 0;border-bottom:1px solid var(--rule)}
+th{font-family:var(--display);font-weight:600;border-bottom:2px solid var(--head)}
+kbd{background:var(--key);border:1px solid var(--rule);border-bottom-width:2px;border-radius:3px;padding:.05em .4em;font:600 .88em var(--body);white-space:nowrap}
+.w{font:600 .88em/1.35 var(--hud);background:var(--glass);color:var(--green);padding:.12em .42em;border-radius:2px;display:inline-block}
+.w.y{color:var(--yellow)}.w.o{color:var(--orange)}.w.r{color:var(--red)}.w.c{color:var(--cyan)}.w.d{color:#8fb79a}
+.note,.caution{padding:.85rem 1rem;margin:1.25rem 0;border:1px solid;max-width:72ch}
+.note{background:var(--note);border-color:var(--note-edge)}
+.caution{background:var(--warn);border-color:var(--warn-edge)}
+.note p:last-child,.caution p:last-child{margin:0}
+.note strong:first-child,.caution strong:first-child{font-family:var(--display)}
+figure{margin:1.5rem 0}
+figure svg{display:block;width:100%;height:auto;background:var(--glass)}
+figure .wide{overflow-x:auto}
+figure .wide svg{min-width:40rem}
+figcaption{color:var(--soft);font-size:.92rem;margin-top:.5rem;max-width:72ch}
+svg text{font-family:var(--hud);font-weight:600}
+.pair{display:grid;gap:1.25rem;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));margin:1.5rem 0}
+.pair figure{margin:0}
+.keyed{counter-reset:k;list-style:none;padding:0}
+.keyed li{counter-increment:k;padding-left:2.3rem;position:relative;margin:.55rem 0}
+.keyed li::before{content:counter(k);position:absolute;left:0;top:.05rem;width:1.55rem;height:1.55rem;border:2px solid var(--head);border-radius:50%;display:grid;place-items:center;font:600 .85rem var(--display)}
+.find{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:1rem 0}
+.find label{font-weight:600}
+.find input{font:1rem var(--body);padding:.5rem .7rem;border:1px solid var(--soft);background:var(--sheet);color:var(--ink);min-width:min(18rem,100%)}
+#none{display:none}
+@media print{nav,.find{display:none}.wrap{display:block}main{border:0;padding:0}h2{break-after:avoid}figure,tr{break-inside:avoid}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav aria-label="Contents">
+<p>Contents</p>
+<ol>
+<li><a href="#start">Your first flight</a></li>
+<li><a href="#names">What the names mean</a></li>
+<li><a href="#visor">Reading the visor</a></li>
+<li><a href="#missile">When a missile is coming</a></li>
+<li><a href="#auto">Automatic defences</a></li>
+<li><a href="#shoot">Locking and shooting</a></li>
+<li><a href="#view">View and highlight radar</a></li>
+<li><a href="#controls">Controls</a></li>
+<li><a href="#settings">Settings</a></li>
+<li><a href="#online">Playing online</a></li>
+<li><a href="#words">Look up a word</a></li>
+<li><a href="#report">Reporting a problem</a></li>
+</ol>
+</nav>
+
+<main>
+<h1>FR-80 Huntsman: pilot's guide</h1>
+<p class="lead">How to read the visor, stay alive when someone shoots at you, and know what the jet is doing for you and what it is leaving to you.</p>
+<p class="meta">This guide describes the version after 0.5.35. In 0.5.35 and earlier several visor words, menu names and settings are different. Times are in seconds before the missile reaches you, and they are approximate.</p>
+
+<h2 id="start">Your first flight</h2>
+<ol>
+<li><strong>Decide who defends the jet.</strong> Press <kbd>F1</kbd>, find <em>Automatic defences</em>, and pick <em>All</em> if you want the jet to do it. The normal setting, <em>Custom</em>, leaves the belly laser, flares and jammer to you.</li>
+<li><strong>Raise the gear.</strong> The belly laser will not work by itself with the gear down.</li>
+<li><strong>Read the status line.</strong> For ten seconds after you take the jet, one line in the lower half of the visor lists every defence and whether it will act by itself.</li>
+<li><strong>Lock a target, then hold the fourth mouse button.</strong> A wheel of five tasks opens. Point at <span class="w">BEST WEAPON</span> and let go of the button.</li>
+<li><strong>When a missile comes, do what the words say.</strong> If the words start with a verb, they are an order to you: <span class="w r">PRESS FLARES</span>, <span class="w o">TURN AWAY 090</span>. If they describe something, the jet is already doing it: <span class="w y">FLARING</span>, <span class="w y">LASER FIRING</span>.</li>
+</ol>
+<p>That last rule covers most of the visor. The rest of this guide is detail.</p>
+
+<h2 id="names">What the names mean</h2>
+<p>Think of ARGUS as a crew member in the back seat who talks to you, and TALOS as the lookout who tells ARGUS what is coming. The other three are things bolted to the jet.</p>
+<div class="scroll"><table>
+<thead><tr><th>Name</th><th>What it is</th></tr></thead>
+<tbody>
+<tr><td>ARGUS</td><td>The assistant: the visor words, the task wheel, weapon advice.</td></tr>
+<tr><td>TALOS</td><td>The threat picture: which missiles and radars matter, and which defence should take each one.</td></tr>
+<tr><td>HADES</td><td>The laser turret under the belly. It can shoot missiles down.</td></tr>
+<tr><td>ECHO</td><td>A decoy towed on a cable behind the jet. Radar missiles chase it instead of you. You carry two.</td></tr>
+<tr><td>DIRCM</td><td>Directional infrared countermeasures: small turrets that dazzle heat-seeking missiles. There is one on top and two below.</td></tr>
+</tbody></table></div>
+
+<h2 id="visor">Reading the visor</h2>
+<p>This is a missile attack with everything switched on. You will rarely see all of it at once.</p>
+<figure>
+<div class="wide">
+<svg viewBox="0 0 960 560" role="img" aria-label="Drawing of the visor during a missile attack, with six numbered parts">
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#182635"/><stop offset="1" stop-color="#40596b"/></linearGradient></defs>
+<rect width="960" height="560" fill="url(#sky)"/>
+<path d="M0 372 L130 356 L260 366 L420 350 L560 364 L720 352 L860 362 L960 356 V560 H0Z" fill="#1d2a26"/>
+<g stroke="#fff" stroke-width="3" fill="none"><path d="M414 236h32l9 12 9-12 9 12 9-12h32" transform="translate(6 0)"/></g>
+<g fill="none" stroke="#ffe12e">
+<circle cx="640" cy="130" r="30" stroke-width="4" opacity=".2"/>
+<path d="M640 100a30 30 0 1 1-30 30" stroke-width="4"/>
+</g>
+<g stroke="#2cf25a" stroke-width="2.4" fill="none"><path d="M686 100v16M696 100v16M686 108h10M679 94h24v28h-24z"/></g>
+<text x="640" y="190" text-anchor="middle" fill="#ffe12e" font-size="19">LASER FIRING</text>
+<g><path d="M76 250l-30 14 10-14-10-14z" fill="#ff4a3d" transform="rotate(180 60 250)"/>
+<circle cx="60" cy="250" r="26" fill="none" stroke="#ff4a3d" stroke-width="3.5" stroke-dasharray="70 200" transform="rotate(-90 60 250)"/>
+<text x="28" y="302" fill="#ff4a3d" font-size="18">PRESS JAMMER</text><text x="28" y="323" fill="#ff4a3d" font-size="15">EVADE</text></g>
+<g stroke="#ffb300" stroke-width="3.5" fill="none"><path d="M770 330l20 18 20-18M758 330v24M822 330v24"/></g>
+<text x="790" y="382" text-anchor="middle" fill="#ffb300" font-size="18">NOTCH 072</text>
+<text x="480" y="404" text-anchor="middle" fill="#2cf25a" font-size="18">MISSILE DEFEATED - DECOY</text>
+<g><rect x="372" y="420" width="216" height="32" fill="#04100d" opacity=".55"/><path d="M378 420h204" stroke="#2cf25a" stroke-width="2"/><text x="480" y="442" text-anchor="middle" fill="#2cf25a" font-size="19">LASER FIRING  2.4s</text></g>
+<text x="480" y="486" text-anchor="middle" font-size="16" xml:space="preserve"><tspan fill="#8fb79a">AUTO   </tspan><tspan fill="#2cf25a">LASER FIRING   DECOY HAS IT   </tspan><tspan fill="#8fb79a">FLARES/JAMMER OFF   </tspan><tspan fill="#2cf25a">DIRCM READY</tspan></text>
+<g fill="#fff" stroke="none" font-size="16"><g id="n">
+<circle cx="596" cy="96" r="13"/><circle cx="136" cy="240" r="13"/><circle cx="744" cy="322" r="13"/><circle cx="330" cy="398" r="13"/><circle cx="350" cy="436" r="13"/><circle cx="118" cy="481" r="13"/></g></g>
+<g fill="#12191d" font-size="16" text-anchor="middle"><text x="596" y="102">1</text><text x="136" y="246">2</text><text x="744" y="328">3</text><text x="330" y="404">4</text><text x="350" y="442">5</text><text x="118" y="487">6</text></g>
+</svg></div>
+<figcaption>Words are drawn larger than in the game. Colours follow your game's colour theme; these are the standard ones.</figcaption>
+</figure>
+<ol class="keyed">
+<li><strong>A missile you can see.</strong> The ring is a clock. It is full at 20 seconds and empties as the missile closes. The small H means the belly laser can reach it, and a box around the H means the laser is on it now.</li>
+<li><strong>A missile you cannot see.</strong> The arrow at the edge points to it. The words are the same ones you would see beside the missile.</li>
+<li><strong>Where to fly.</strong> Turn until this marker is in front of you. The number is the compass heading.</li>
+<li><strong>What just happened.</strong> For four seconds after a missile is beaten, this says what beat it.</li>
+<li><strong>The laser line.</strong> What the belly laser is doing, or what it needs from you.</li>
+<li><strong>The status line.</strong> Every defence at once. Bright green will act by itself, or is acting. Dim is yours to use. Yellow is switched on but cannot work right now.</li>
+</ol>
+
+<h3>What the colours mean</h3>
+<div class="scroll"><table>
+<thead><tr><th>Colour</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><span class="w">GREEN</span></td><td>Good, or being handled.</td></tr>
+<tr><td><span class="w y">YELLOW</span></td><td>Know about this. The jet is working on it, or something is in the way.</td></tr>
+<tr><td><span class="w o">ORANGE</span></td><td>Fly this way.</td></tr>
+<tr><td><span class="w r">RED</span></td><td>Do it now.</td></tr>
+</tbody></table></div>
+
+<h3>If the visor is too busy</h3>
+<p>The normal setting, <em>Calm visor</em>, already hides optional detail. Hold the fifth mouse button to see everything for a moment. To hide the ARGUS visor completely, open the game's radial menu, choose <em>HUNTSMAN / Cockpit</em>, then <span class="w">VISOR ON/OFF</span>. Hiding it does not switch off any defence.</p>
+
+<h2 id="missile">When a missile is coming</h2>
+<p>There are two kinds that matter. <strong>Radar missiles</strong> follow radar: beat them with the jammer, the towed decoy, or by turning side-on. <strong>Heat missiles</strong> follow your engines: beat them with flares and by turning side-on with less throttle. The visor works out which kind it is, so you only need to follow the words.</p>
+<figure>
+<div class="wide">
+<svg viewBox="0 0 960 330" role="img" aria-label="Timeline of the words shown beside a missile from 18 seconds to impact">
+<g fill="#98a7b0" font-size="15"><text x="20" y="36">Seconds to impact</text>
+<g text-anchor="middle"><text x="230" y="36">18</text><text x="543" y="36">10</text><text x="699" y="36">6</text><text x="797" y="36">3.5</text><text x="934" y="36">0</text></g></g>
+<g stroke="#51606a" stroke-width="1"><path d="M230 46V318M543 46V318M699 46V318M797 46V318M934 46V318"/></g>
+<g fill="#dfe6e9" font-size="15"><text x="20" y="80">Radar missile,</text><text x="20" y="100">you defend</text><text x="20" y="150">Radar missile,</text><text x="20" y="170">jammer automatic</text><text x="20" y="220">Heat missile,</text><text x="20" y="240">you defend</text><text x="20" y="290">Heat missile,</text><text x="20" y="310">flares automatic</text></g>
+<g font-size="16" text-anchor="middle">
+<g fill="#ffe12e"><rect x="232" y="66" width="309" height="40"/><rect x="232" y="136" width="465" height="40"/><rect x="699" y="136" width="78" height="40"/><rect x="232" y="206" width="465" height="40"/><rect x="232" y="276" width="524" height="40"/><rect x="758" y="276" width="38" height="40"/></g>
+<g fill="#ff4a3d"><rect x="543" y="66" width="253" height="40"/><rect x="798" y="66" width="136" height="40"/><rect x="779" y="136" width="155" height="40"/><rect x="699" y="206" width="97" height="40"/><rect x="798" y="206" width="136" height="40"/><rect x="798" y="276" width="136" height="40"/></g>
+<g fill="#12191d"><text x="386" y="92">EVADE</text><text x="669" y="92">PRESS JAMMER</text><text x="866" y="92">BREAK</text><text x="464" y="162">EVADE</text><text x="738" y="162" font-size="13">JAMMING</text><text x="856" y="162">BREAK</text><text x="464" y="232">EVADE</text><text x="748" y="224" font-size="13">PRESS</text><text x="748" y="240" font-size="13">FLARES</text><text x="866" y="232">BREAK</text><text x="494" y="302">EVADE</text><text x="866" y="302">BREAK</text></g><text x="756" y="269" fill="#ffe12e" font-size="13" text-anchor="end">FLARING</text><path d="M762 264h15v10" stroke="#ffe12e" stroke-width="1.5" fill="none"/></g>
+</svg></div>
+<figcaption>One missile, with the laser and towed decoy not taking part. Yellow: there is still time. Red: do it now.</figcaption>
+</figure>
+<ol>
+<li><span class="w y">EVADE</span> <strong>Fly the heading on the orange marker.</strong> You have time. A calm turn now is worth more than a hard one later.</li>
+<li><span class="w r">PRESS JAMMER</span> or <span class="w r">PRESS FLARES</span> <strong>Use the game's countermeasure button.</strong> If it says <span class="w r">SELECT FLARES</span>, the button is set to something else, so switch it first.</li>
+<li><span class="w r">BREAK</span> <strong>Turn as hard as you can,</strong> the way the arrows point. Keep pressing whatever is written under it.</li>
+</ol>
+<p>If the laser or the towed decoy takes the missile, the visor says <span class="w y">LASER HAS IT</span> or <span class="w c">DECOY HAS IT</span> and stops asking you to press anything.</p>
+
+<h3>Which way to fly</h3>
+<div class="scroll"><table>
+<thead><tr><th>Words</th><th>What to do</th><th>Why it works</th></tr></thead>
+<tbody>
+<tr><td><span class="w o">NOTCH 072</span></td><td>Turn to that heading and stay level.</td><td>Side-on to a radar, you blend into the ground behind you.</td></tr>
+<tr><td><span class="w o">BEAM 072 + IDLE</span></td><td>Turn to that heading and pull the throttle back.</td><td>Your hot engines point away from the missile.</td></tr>
+<tr><td><span class="w">HIDE 072 6s</span></td><td>Turn there. In about 6 seconds, ground is between you and the missile.</td><td>No seeker sees through a hill.</td></tr>
+<tr><td><span class="w o">TURN AWAY 072</span></td><td>Turn your tail to it. Go low if it says <span class="w o">+ LOW</span>, or dive if it says <span class="w o">+ DIVE</span>.</td><td>The missile runs out of speed before it reaches you.</td></tr>
+<tr><td><span class="w">UNSEEN - KEEP GOING</span></td><td>Do not change anything.</td><td>Its radar has already lost you.</td></tr>
+</tbody></table></div>
+
+<h3>Helping the laser</h3>
+<p>The laser is under the belly, so your own jet can block it. If it can only see the missile after a roll, you get this gauge. Roll until the coloured band is under the pointer.</p>
+<div class="pair">
+<figure>
+<svg viewBox="0 0 360 250" role="img" aria-label="Roll gauge with an orange band to the right of the pointer, and the words roll right 40">
+<g fill="none" stroke-linecap="butt"><path d="M47 176A138 138 0 0 1 313 176" stroke="#fff" opacity=".3" stroke-width="2"/>
+<path d="M271 105A138 138 0 0 1 309 164" stroke="#ffb300" stroke-width="13"/><path d="M260 117l22-24M297 169l24-9" stroke="#ffb300" stroke-width="4"/>
+<path d="M180 98A115 115 0 0 1 254 125" stroke="#ffb300" stroke-width="3"/><path d="M254 125l-4-12M254 125l-13-1" stroke="#ffb300" stroke-width="3"/>
+<path d="M136 214h27l8 10 9-10 9 10 8-10h27" stroke="#fff" stroke-width="3.5"/></g>
+<path d="M180 86l14 25h-28z" fill="#fff"/><text x="180" y="166" text-anchor="middle" fill="#ffb300" font-size="20">ROLL RIGHT  40</text>
+</svg><figcaption>Roll right 40 degrees.</figcaption></figure>
+<figure>
+<svg viewBox="0 0 360 250" role="img" aria-label="Roll gauge with a green band under the pointer, and the words laser sees it">
+<g fill="none"><path d="M47 176A138 138 0 0 1 313 176" stroke="#fff" opacity=".3" stroke-width="2"/>
+<path d="M160 74A138 138 0 0 1 229 83" stroke="#2cf25a" stroke-width="13"/><path d="M158 60l5 30M236 68l-12 28" stroke="#2cf25a" stroke-width="4"/>
+<path d="M136 214h27l8 10 9-10 9 10 8-10h27" stroke="#fff" stroke-width="3.5"/></g>
+<path d="M180 92l14 25h-28z" fill="#2cf25a"/><text x="180" y="166" text-anchor="middle" fill="#2cf25a" font-size="20">LASER SEES IT</text>
+</svg><figcaption>Hold this bank while it fires.</figcaption></figure>
+</div>
+<p><span class="w">LASER HAS IT - FLY STRAIGHT</span> means the laser will deal with this one if you keep your nose where it is. <span class="w r">LASER TOO LATE</span> means it cannot, so defend yourself.</p>
+
+<h3>What beat the missile</h3>
+<div class="scroll"><table>
+<thead><tr><th>Words</th><th>How sure is it?</th></tr></thead>
+<tbody>
+<tr><td><span class="w">MISSILE DEFEATED - LASER</span></td><td>Sure. The laser was burning it when it was destroyed.</td></tr>
+<tr><td><span class="w">MISSILE DEFEATED - DECOY</span></td><td>Nearly sure. It was following the towed decoy at the end.</td></tr>
+<tr><td><span class="w">MISSILE DEFEATED - DIRCM</span></td><td>Sure. A turret broke its lock and it never got it back.</td></tr>
+<tr><td><span class="w">MISSILE DEFEATED - JAMMER WAS ON</span><br><span class="w">MISSILE DEFEATED - FLARES WERE OUT</span></td><td>Likely, not certain. Your flying may have done it.</td></tr>
+<tr><td><span class="w">MISSILE DEFEATED</span></td><td>It missed. Usually that was your flying.</td></tr>
+</tbody></table></div>
+
+<h2 id="auto">Automatic defences</h2>
+<p>One setting sits over all of them. You can change it in the settings menu, or in flight: open the game's radial menu, choose <em>HUNTSMAN / Cockpit</em>, then <span class="w">AUTO DEFENCES</span>.</p>
+<div class="scroll"><table>
+<thead><tr><th>Setting</th><th>What happens</th></tr></thead>
+<tbody>
+<tr><td><strong>All</strong></td><td>The jet uses the laser, towed decoy, flares, jammer and turrets by itself. You still have to fly.</td></tr>
+<tr><td><strong>Custom</strong> (normal; the radial menu calls it <span class="w">MY SWITCHES</span>)</td><td>Each defence follows its own switch. Unless you change them: towed decoy and turrets on, laser off, flares and jammer off.</td></tr>
+<tr><td><strong>Off</strong></td><td>Nothing acts by itself. The visor tells you what to press.</td></tr>
+</tbody></table></div>
+
+<h3>What each one does by itself</h3>
+<div class="scroll"><table>
+<thead><tr><th>Defence</th><th>Works against</th><th>When it acts</th><th>Why it may not</th></tr></thead>
+<tbody>
+<tr><td>Belly laser (HADES)</td><td>All missiles coming at you, never other targets</td><td>When the missile is in reach and in view</td><td>Not in your loadout, gear not fully up, low charge, your own jet in the way, or you are using the laser yourself</td></tr>
+<tr><td>Towed decoy (ECHO)</td><td>Radar missiles only</td><td>Between about 14 and 4 seconds before impact</td><td>The missile is nearly dead ahead (within 15 degrees of your nose), or both decoys are used</td></tr>
+<tr><td>Jammer</td><td>Radar missiles only</td><td>The last 6 seconds, or earlier while you are side-on</td><td>No jammer on board, or the laser needs the power first</td></tr>
+<tr><td>Flares</td><td>Heat missiles only</td><td>The last 4 to 6 seconds</td><td>None left</td></tr>
+<tr><td>Turrets (DIRCM)</td><td>Heat missiles only</td><td>The last 12 seconds</td><td>Low electrical power, or no turret can see the missile</td></tr>
+</tbody></table></div>
+<div class="note"><p><strong>They work as a team.</strong> Each missile goes to the defence best placed to stop it, so you will not see everything fire at once. With the laser and decoy both on, either one may take a radar missile. The words afterwards tell you which.</p></div>
+
+<h3>Why is the laser not firing?</h3>
+<p>The status line gives the reason.</p>
+<div class="scroll"><table>
+<thead><tr><th>Status line</th><th>What to do</th></tr></thead>
+<tbody>
+<tr><td><span class="w d">LASER OFF</span></td><td>Switch it on: <em>Belly laser (HADES)</em> in the settings, or set <em>Automatic defences</em> to <em>All</em>.</td></tr>
+<tr><td><span class="w y">LASER NEEDS GEAR UP</span></td><td>Raise the gear and wait until it has locked.</td></tr>
+<tr><td><span class="w y">LASER CHARGING</span></td><td>Wait. It is refilling after firing.</td></tr>
+<tr><td><span class="w y">LASER IS YOURS</span></td><td>You have the laser selected with a target locked. Choose another weapon or clear the lock to hand it back.</td></tr>
+<tr><td><span class="w">LASER READY</span></td><td>Nothing. It fires when a missile comes into reach.</td></tr>
+<tr><td>No laser on the line</td><td>It is not in your loadout. Fit Hades or Medusa before take-off.</td></tr>
+</tbody></table></div>
+<p>The <em>HADES</em> light on the left of the cockpit says the same in short: dark is off, green is ready, yellow is firing or not able to right now, red means it is too late for the laser.</p>
+
+<h2 id="shoot">Locking and shooting</h2>
+<p>When you lock a target, this card appears around it.</p>
+<figure>
+<div class="wide">
+<svg viewBox="0 0 960 330" role="img" aria-label="Drawing of the lock card around a target, with five numbered parts">
+<rect width="960" height="330" fill="url(#sky)"/>
+<g stroke="#2cf25a" stroke-width="3.5" fill="none"><path d="M418 112V92h20M542 112V92h-20M418 196v20h20M542 196v20h-20"/><path d="M572 88v132" stroke-width="2" opacity=".5"/><path d="M562 206h10M562 108h10" stroke-width="3"/></g>
+<path d="M566 206V158" stroke="#2cf25a" stroke-width="6" opacity=".7"/><path d="M576 170l14-8v16z" fill="#2cf25a"/>
+<path d="M480 136l8 18 16 8-16 2-8 12-8-12-16-2 16-8z" fill="#ff4a3d"/>
+<g fill="#2cf25a" font-size="19"><text x="480" y="72" text-anchor="middle">SFB-81  18.2km</text><text x="480" y="252" text-anchor="middle">SHOOT</text><text x="480" y="282" text-anchor="middle">SEL STRATOS  x4</text>
+<text x="400" y="148" text-anchor="end" font-size="16">OFF 12/60</text><text x="400" y="172" text-anchor="end" font-size="16">TURN OK</text><text x="606" y="148" font-size="16">HOT +420</text><text x="606" y="172" font-size="16">ALT 6.1km</text></g>
+<g fill="#fff"><circle cx="372" cy="66" r="13"/><circle cx="404" cy="246" r="13"/><circle cx="364" cy="276" r="13"/><circle cx="572" cy="68" r="13"/><circle cx="284" cy="160" r="13"/></g>
+<g fill="#12191d" font-size="16" text-anchor="middle"><text x="372" y="72">1</text><text x="404" y="252">2</text><text x="364" y="282">3</text><text x="572" y="74">4</text><text x="284" y="166">5</text></g>
+</svg></div>
+<figcaption>The side details appear only while you look at the target.</figcaption>
+</figure>
+<ol class="keyed">
+<li><strong>What it is and how far away.</strong> <span class="w">+2</span> after it means two more locked targets are packed into the same spot.</li>
+<li><strong>The answer.</strong> Will this shot work? See the table below.</li>
+<li><strong>The weapon you will fire.</strong> Check here that your choice was accepted. <span class="w">SEL</span> is short for selected, <span class="w">x4</span> is how many are left.</li>
+<li><strong>The range bar.</strong> The arrow is your target. Between the two ticks you are in range. Beside the thick part, the target cannot outrun the missile.</li>
+<li><strong>The shot.</strong> <span class="w">OFF 12/60</span>: the target is 12 degrees off your nose, and the weapon allows 60. On the right: <span class="w">HOT</span> is coming at you, <span class="w">COLD</span> is flying away, then closing speed and height.</li>
+</ol>
+<div class="scroll"><table>
+<thead><tr><th>Answer</th><th>What to do</th></tr></thead>
+<tbody>
+<tr><td><span class="w">SHOOT</span></td><td>Fire. <span class="w">SHOOT  NO ESCAPE</span> is even better.</td></tr>
+<tr><td><span class="w">IN RANGE</span></td><td>It can reach. Wait for <span class="w">SHOOT</span> if you can.</td></tr>
+<tr><td><span class="w y">PULL 12</span></td><td>Bring the nose 12 degrees closer to the target.</td></tr>
+<tr><td><span class="w y">OUT  +5.0km</span></td><td>Get 5 km closer.</td></tr>
+<tr><td><span class="w y">DON'T FIRE - NOTCHING</span></td><td>The target is side-on and your missile would lose it. Wait for it to turn.</td></tr>
+<tr><td><span class="w y">DON'T FIRE - BLOCKED</span></td><td>There is ground in the way.</td></tr>
+<tr><td><span class="w y">NOTCHING - FLY 210 9s</span></td><td>Fly 210 for about 9 seconds and the shot will be good.</td></tr>
+<tr><td><span class="w y">SUPPORT 12s</span></td><td>Your missile still needs you. Keep the target in your radar for 12 seconds.</td></tr>
+<tr><td><span class="w">FREE</span></td><td>Your missile can finish alone. Turn away.</td></tr>
+</tbody></table></div>
+
+<h3>Choosing the best weapon</h3>
+<ol>
+<li>Lock a target. Without one you get <span class="w y">LOCK A TARGET FIRST</span>.</li>
+<li>Hold the fourth mouse button. The wheel opens.</li>
+<li>Point at <span class="w">BEST WEAPON</span>. Under it is the weapon it would choose. <strong>Nothing has changed yet.</strong></li>
+<li>Let go of the button. That is what switches the weapon.</li>
+<li>Look for <span class="w">SELECTED</span> and the weapon's name.</li>
+</ol>
+<div class="scroll"><table>
+<thead><tr><th>Answer</th><th>What it means</th></tr></thead>
+<tbody>
+<tr><td><span class="w">SELECTED STRATOS</span></td><td>Done. The game has really switched.</td></tr>
+<tr><td><span class="w">ALREADY ON STRATOS</span></td><td>You already had the best weapon.</td></tr>
+<tr><td><span class="w">... - OUT OF RANGE</span></td><td>It is the right weapon, but get closer first.</td></tr>
+<tr><td><span class="w y">NOTHING CHOSEN</span></td><td>You let go with the pointer in the middle.</td></tr>
+<tr><td><span class="w y">DID NOT SWITCH - STILL MAUL</span></td><td>The game refused. Change weapon with the game's own button, and please report it.</td></tr>
+</tbody></table></div>
+<p>If your weapon cannot hurt the target at all, a small offer appears: <span class="w">[M4]  BEST WEAPON: MAUL</span>. Tap the fourth mouse button to accept it. If the weapon is only a poor choice, there is no offer, so open the wheel and ask.</p>
+
+<h2 id="view">View and highlight radar</h2>
+<h3>View</h3>
+<p>View decides which contacts the visor shows and which cockpit page is up. Each tap of the key left of <kbd>1</kbd> moves to the next one.</p>
+<div class="scroll"><table>
+<thead><tr><th>View</th><th>You see</th></tr></thead>
+<tbody>
+<tr><td><span class="w">ALL</span></td><td>Everything. The cockpit page follows what you are doing.</td></tr>
+<tr><td><span class="w">AIR ONLY</span></td><td>Aircraft. Ground units and ships are hidden.</td></tr>
+<tr><td><span class="w">GROUND ONLY</span></td><td>Ground units and ships. Aircraft are hidden.</td></tr>
+<tr><td><span class="w">LANDING</span></td><td>The landing page.</td></tr>
+</tbody></table></div>
+<p>Missiles coming at you and anything you have locked are always shown. Hold the key to go back to automatic.</p>
+<div class="caution"><p><strong>Contacts missing?</strong> You are probably in <span class="w">AIR ONLY</span> or <span class="w">GROUND ONLY</span>. Hold the view key.</p></div>
+<h3>Highlight radar</h3>
+<p>This picks out the most dangerous enemy radar and quiets the rest of the visor so you can find it: other ground and friendly markers fade or disappear. It is only a highlighter. It does not lock the radar, choose a weapon or change your defences. Use the same task again to turn it off.</p>
+<p>To attack the radar, use <span class="w">LOCK THREAT</span> instead (single player only), then <span class="w">BEST WEAPON</span>.</p>
+
+<h2 id="controls">Controls</h2>
+<div class="scroll"><table>
+<thead><tr><th>Key</th><th>Tap</th><th>Hold</th></tr></thead>
+<tbody>
+<tr><td>Fourth mouse button</td><td>Accept the offer on the visor</td><td>Open the task wheel. Let go to choose.</td></tr>
+<tr><td>Fifth mouse button</td><td></td><td>Show the full visor</td></tr>
+<tr><td>Key left of <kbd>1</kbd></td><td>Next view</td><td>Back to automatic</td></tr>
+<tr><td><kbd>Z</kbd></td><td>See through the jet, on or off</td><td>Arrow keys choose the kind of picture, <kbd>A</kbd> is automatic</td></tr>
+<tr><td><kbd>Insert</kbd></td><td>Release a towed decoy</td><td></td></tr>
+<tr><td><kbd>Shift</kbd> + <kbd>Insert</kbd></td><td>Cut the cable</td><td></td></tr>
+<tr><td><kbd>F9</kbd></td><td>Visor settings page</td><td></td></tr>
+<tr><td><kbd>F6</kbd></td><td>Open the mod settings in flight</td><td></td></tr>
+</tbody></table></div>
+<p>Flying with a stick? Bind <em>Huntsman / ARGUS wheel</em> to a button in the game's controls menu. <em>ARGUS lock threat</em>, <em>ARGUS highlight radar</em> and <em>ARGUS visor on/off</em> can have buttons of their own there too.</p>
+<div class="pair" style="align-items:center">
+<figure>
+<svg viewBox="0 0 400 360" role="img" aria-label="The task wheel with five tasks: best weapon, lock threat, highlight radar, view, clear locks">
+<circle cx="200" cy="180" r="122" fill="none" stroke="#2cf25a" stroke-width="2.5" opacity=".7"/><circle cx="200" cy="180" r="72" fill="none" stroke="#2cf25a" stroke-width="2" opacity=".55"/>
+<path d="M200 58A122 122 0 0 1 272 81L242 122A72 72 0 0 0 158 122L128 81A122 122 0 0 1 200 58Z" fill="#2cf25a" opacity=".28"/>
+<g font-size="15" text-anchor="middle" fill="#2cf25a"><g fill="#07130f" opacity=".85"><rect x="130" y="42" width="140" height="28"/><rect x="250" y="127" width="140" height="28"/><rect x="196" y="272" width="158" height="28"/><rect x="50" y="272" width="120" height="28"/><rect x="10" y="127" width="140" height="28"/></g>
+<text x="200" y="61">BEST WEAPON</text><text x="320" y="146">LOCK THREAT</text><text x="275" y="291">HIGHLIGHT RADAR</text><text x="110" y="291">VIEW</text><text x="80" y="146">CLEAR LOCKS</text>
+<text x="200" y="176">BEST WEAPON</text><text x="200" y="198" font-size="13">STRATOS</text></g>
+</svg></figure>
+<div>
+<p>The middle of the wheel shows what the highlighted task would do.</p>
+<ul>
+<li>Let go while a task is lit to do it.</li>
+<li>A stick may spring back: the last task stays chosen for half a second.</li>
+<li>To cancel, rest in the middle, then let go.</li>
+</ul>
+</div></div>
+<p>The same tasks are in the game's radial menu under <em>HUNTSMAN / Cockpit</em>, along with the map zoom, the see-through view and the visor switch. <span class="w">HUSH ALARM</span> there is for spoken alarms. This version has no voice, so it always answers <span class="w y">NO ALARM</span>.</p>
+
+<h2 id="settings">Settings</h2>
+<p>Press <kbd>F1</kbd> (you need the BepInEx Configuration Manager). The menu opens on the settings that matter. Everything else appears when you tick <em>Advanced settings</em> at the top.</p>
+<h3>Three ways to set it up</h3>
+<div class="scroll"><table>
+<thead><tr><th>You want</th><th>Set</th></tr></thead>
+<tbody>
+<tr><td>The jet to look after me while I learn</td><td><em>Automatic defences</em>: <em>All</em></td></tr>
+<tr><td>To press the buttons myself, with prompts</td><td><em>Automatic defences</em>: <em>Off</em></td></tr>
+<tr><td>To find out which defence does what</td><td><em>Automatic defences</em>: <em>Custom</em>, with only one of the four switches on. Then read what beat each missile.</td></tr>
+<tr><td>An ordinary aircraft</td><td>Tick <em>I like Nuclear Option</em>. All assistants go away, and your settings come back when you untick it.</td></tr>
+</tbody></table></div>
+
+<h2 id="online">Playing online</h2>
+<ul>
+<li><strong>Automatic defences are off online</strong> unless the host has this mod and ticks <em>Allow automation in multiplayer</em>. The status line then says <span class="w d">AUTO DEFENCES OFF ONLINE</span>.</li>
+<li>The visor still tells you when to press flares and the jammer. Those buttons are the game's own and always work.</li>
+<li>Without the host's permission the towed decoy does not work at all, not even by hand.</li>
+<li><span class="w">LOCK THREAT</span> works in single player only.</li>
+<li>If the host shares their settings, their choices for the big switches count for everyone.</li>
+</ul>
+
+<h2 id="words">Look up a word</h2>
+<p>Saw something on the visor and don't know what it wants? Type part of it.</p>
+<div class="find"><label for="q">Word on the visor</label><input id="q" type="search" autocomplete="off" spellcheck="false"></div>
+<p id="none" role="status">No match. Try a shorter piece of the word.</p>
+<div class="scroll"><table id="lex">
+<thead><tr><th>Words</th><th>Meaning</th><th>Do this</th></tr></thead>
+<tbody>
+<tr><td><span class="w">ALREADY ON ...</span></td><td>Your weapon was already the best one.</td><td>Nothing.</td></tr>
+<tr><td><span class="w y">BAYS OPEN</span></td><td>Open bay doors make you easier to see on radar, and a radar is looking.</td><td>Close the bays.</td></tr>
+<tr><td><span class="w o">BEAM 072</span></td><td>Turn side-on to a heat missile.</td><td>Fly that heading. Throttle back if it says + IDLE.</td></tr>
+<tr><td><span class="w">BEST WEAPON: ...</span></td><td>Advice. Your current weapon cannot hurt this target.</td><td>Tap the fourth mouse button to switch.</td></tr>
+<tr><td><span class="w r">BREAK</span></td><td>Last moment to dodge.</td><td>Turn as hard as you can along the arrows.</td></tr>
+<tr><td><span class="w y">CAN'T HOLD SHOT - TURN NOW</span></td><td>You cannot guide your missile and also survive.</td><td>Give up the shot and defend.</td></tr>
+<tr><td><span class="w r">CAN'T TURN</span></td><td>The missile cannot turn tightly enough to hit.</td><td>Point closer to the target, or get further away.</td></tr>
+<tr><td><span class="w o">CLEAR SHOT</span></td><td>From this heading your missile will be able to see the target.</td><td>Fly to the marker.</td></tr>
+<tr><td><span class="w">COLD OK</span></td><td>Your missiles no longer need you.</td><td>Turn away if you like.</td></tr>
+<tr><td><span class="w o">CRANK</span></td><td>Your missile still needs your radar, and you can turn a little without losing it.</td><td>Fly to the marker.</td></tr>
+<tr><td><span class="w y">DECOY GONE</span></td><td>Both towed decoys are used.</td><td>Rely on the jammer and on turning.</td></tr>
+<tr><td><span class="w c">DECOY HAS IT</span></td><td>The missile is chasing the towed decoy.</td><td>Keep flying as you are.</td></tr>
+<tr><td><span class="w y">DECOY IGNORED</span></td><td>The decoy is out, but no missile is following it.</td><td>Turn side-on, and use the jammer.</td></tr>
+<tr><td><span class="w y">DIRCM NO POWER</span></td><td>The turrets have too little electrical power.</td><td>Use flares.</td></tr>
+<tr><td><span class="w y">DON'T FIRE - HEAD ON</span></td><td>From the front and this far out, flares easily pull a heat missile off the target.</td><td>Get closer, or get behind it.</td></tr>
+<tr><td><span class="w y">DON'T FIRE - IN CLUTTER</span></td><td>The target is low and hidden against the ground.</td><td>Wait, or attack from another height.</td></tr>
+<tr><td><span class="w y">DON'T FIRE - JAMMING</span></td><td>The target's jammer would beat your missile.</td><td>Get closer or use a heat missile.</td></tr>
+<tr><td><span class="w y">DON'T FIRE - NOT LASED</span></td><td>The weapon needs a laser on the target.</td><td>Point the laser at it first.</td></tr>
+<tr><td><span class="w y">DON'T FIRE - TOO FAINT</span></td><td>The target is too hard to see from here.</td><td>Get closer.</td></tr>
+<tr><td><span class="w y">EVADE</span></td><td>A missile is coming and you have time.</td><td>Fly the orange marker.</td></tr>
+<tr><td><span class="w y">FLARING</span></td><td>Flares are going out now.</td><td>Keep turning.</td></tr>
+<tr><td><span class="w">HIGHLIGHTING ...</span></td><td>That radar is now marked and the rest is quieter.</td><td>Use the same task again to undo it.</td></tr>
+<tr><td><span class="w o">JAM NOW</span></td><td>The jammer will break this radar's hold on you.</td><td>Press the jammer.</td></tr>
+<tr><td><span class="w y">JAMMING</span></td><td>The jammer is on now.</td><td>Keep flying the marker.</td></tr>
+<tr><td><span class="w r">KEEP IT LASED</span></td><td>Your weapon has lost the laser spot.</td><td>Put the laser back on the target.</td></tr>
+<tr><td><span class="w y">LAST KNOWN</span></td><td>Nobody sees the target now. This is where it was.</td><td>Look again before you fire.</td></tr>
+<tr><td><span class="w y">LASER CHARGING</span></td><td>The laser is refilling.</td><td>Defend yourself until it is ready.</td></tr>
+<tr><td><span class="w y">LASER HAS IT</span></td><td>The laser will take this missile.</td><td>Fly steadily.</td></tr>
+<tr><td><span class="w r">LASER TOO LATE</span></td><td>The laser cannot stop them all in time.</td><td>Defend yourself now.</td></tr>
+<tr><td><span class="w y">MSL</span></td><td>A missile. Nothing for you to do about this one yet, or it is already beaten.</td><td>Keep an eye on the ring.</td></tr>
+<tr><td><span class="w r">NO LOS</span></td><td>No line of sight: something is in the way.</td><td>Climb or move.</td></tr>
+<tr><td><span class="w o">NOTCH 072</span></td><td>Turn side-on to a radar missile.</td><td>Fly that heading. Add the jammer or go low if it says so.</td></tr>
+<tr><td><span class="w y">OFF NOSE</span></td><td>In range, but too far to the side for this weapon.</td><td>Turn towards the target.</td></tr>
+<tr><td><span class="w">OUTRUNNING IT - KEEP GOING</span></td><td>The missile is running out of speed behind you.</td><td>Do not turn back yet.</td></tr>
+<tr><td><span class="w">POP NOW</span></td><td>Climb a little and your weapon can see the target.</td><td>Climb, fire, go low again.</td></tr>
+<tr><td><span class="w r">PRESS FLARES</span></td><td>Flares would work now and nobody else will press them.</td><td>Press the countermeasure button.</td></tr>
+<tr><td><span class="w r">PRESS JAMMER</span></td><td>The jammer would work now and nobody else will press it.</td><td>Hold the countermeasure button.</td></tr>
+<tr><td><span class="w r">PULL UP</span></td><td>You are about to hit the ground.</td><td>Roll level and pull.</td></tr>
+<tr><td><span class="w y">RADAR</span></td><td>The radar you highlighted.</td><td>Avoid it or attack it.</td></tr>
+<tr><td><span class="w y">RADAR WENT QUIET</span></td><td>The radar your missile was following has switched off.</td><td>Expect a miss.</td></tr>
+<tr><td><span class="w y">ROLL LEFT FOR LASER</span></td><td>Your own jet is hiding the missile from the laser.</td><td>Roll until the gauge is green.</td></tr>
+<tr><td><span class="w y">SAM RING 5 KM - LOUD</span></td><td>An air defence site can hit you 5 km from here, and you are easy to see.</td><td>Turn, go low, or switch your radar off.</td></tr>
+<tr><td><span class="w r">SELECT FLARES</span></td><td>You need flares, but the countermeasure button is set to something else.</td><td>Switch countermeasure, then press it.</td></tr>
+<tr><td><span class="w r">SELECT JAMMER</span></td><td>You need the jammer, but the countermeasure button is set to something else.</td><td>Switch countermeasure, then press it.</td></tr>
+<tr><td><span class="w y">SHOOT THE RADAR</span></td><td>The missile is being guided by that radar.</td><td>Destroy the radar and the missile goes blind.</td></tr>
+<tr><td><span class="w">SHOOT - QUIET</span></td><td>A good shot, and your own radar is off, so the target may get no warning.</td><td>Fire.</td></tr>
+<tr><td><span class="w">SUPPORT 12s, THEN TURN</span></td><td>You have time to guide your missile and still defend.</td><td>Hold for 12 seconds, then turn.</td></tr>
+<tr><td><span class="w">TEAM HAS HIM - GO RADAR OFF</span></td><td>A teammate's radar is tracking your target for you.</td><td>Switch your radar off and stay hidden.</td></tr>
+<tr><td><span class="w y">TERRAIN</span></td><td>The ground is getting close.</td><td>Climb.</td></tr>
+<tr><td><span class="w y">TOO CLOSE</span></td><td>The missile cannot arm or turn at this distance.</td><td>Open the distance, or use the gun.</td></tr>
+<tr><td><span class="w r">TRACK LOST - LOOK FOR HIM</span></td><td>Your missile can no longer be guided because nobody sees the target.</td><td>Find the target again.</td></tr>
+<tr><td><span class="w o">TURN AWAY 072</span></td><td>You can outrun this missile.</td><td>Turn your tail to it, full throttle.</td></tr>
+<tr><td><span class="w y">TURN LEFT FOR LASER</span></td><td>A small turn brings the missile into the laser's view.</td><td>Turn that way.</td></tr>
+<tr><td><span class="w">UNSEEN - KEEP GOING</span></td><td>The radar has lost you.</td><td>Do not change anything.</td></tr>
+</tbody></table></div>
+
+<h2 id="report">Reporting a problem</h2>
+<p>A log makes most questions quick to answer. After the flight, before you start the game again, copy this file from your game folder:</p>
+<p><code>BepInEx\LogOutput.log</code></p>
+<p>Then tell us what you expected, what happened, and whether you were online. If it was about a missile, these lines tell the story:</p>
+<div class="scroll"><table>
+<thead><tr><th>Search the log for</th><th>It tells you</th></tr></thead>
+<tbody>
+<tr><td><code>ARGUS defence:</code></td><td>What the visor said about each missile, and what beat it</td></tr>
+<tr><td><code>ARGUS defence result:</code></td><td>Whether it hit, and by how much it missed</td></tr>
+<tr><td><code>held off</code></td><td>Why the belly laser did not fire</td></tr>
+<tr><td><code>ARGUS best weapon:</code></td><td>The game refused a weapon change</td></tr>
+</tbody></table></div>
+</main>
+</div>
+<script>
+(function(){
+  var q=document.getElementById('q'),rows=[].slice.call(document.querySelectorAll('#lex tbody tr')),none=document.getElementById('none');
+  q.addEventListener('input',function(){
+    var t=q.value.trim().toLowerCase(),n=0;
+    rows.forEach(function(r){var show=!t||r.textContent.toLowerCase().indexOf(t)>=0;r.hidden=!show;if(show)n++;});
+    none.style.display=n?'none':'block';
+  });
+})();
+</script>
+</body>
+</html>
