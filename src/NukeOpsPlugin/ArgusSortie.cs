@@ -82,7 +82,7 @@ namespace NukeOps.NX
             if (ArgusOptions.Captions && Time.unscaledTime >= ToastUntil)
             {
                 ToastText = captions[(int)tone - (int)Tone.CrewReady];
-                ToastRefused = false;
+                ToastRefused = ToastAnswers = false;
                 ToastUntil = Time.unscaledTime + 3;
             }
         }

@@ -315,22 +315,23 @@ namespace NukeOps.NX
         internal bool Hit { get; private set; }
         internal string Status {
             get {
-                if(!IsTowed) return Time.time<EndUntil ? (Hit?"ECHO  HIT":"ECHO  CUT") : null;
-                if(Proxy) return State==EchoState.Deploying ? "ECHO  PAYOUT" : "ECHO  OUT";
+                if(!IsTowed) return Time.time<EndUntil ? (Hit?"DECOY HIT":"DECOY CUT") : null;
+                if(Proxy) return "DECOY OUT";
                 int held=Held;
                 if(held>0) {
                     int total=Mathf.Max(held,Closing);
                     if(total!=shownTotal || held!=shownHeld) {
                         shownTotal=total; shownHeld=held;
-                        summary="ECHO  CAPTURED "+held+"/"+total;
+                        summary="DECOY HAS "+held+" OF "+total;
                     }
                     return summary;
                 }
-                if(Closing>0 && Time.time-LastRedirect<1.75f)return "ECHO  LOST";
-                if(Closing>0)return "ECHO  NO CAPTURE";
-                return State==EchoState.Deploying ? "ECHO  PAYOUT" : "ECHO  OUT";
+                return Ignored ? "DECOY IGNORED" : "DECOY OUT";
             }
         }
+        internal bool Fitted => !broken && (anchorL || anchorR);
+        /// <summary>Fully out with a radar missile closing, and none of them is following it.</summary>
+        internal bool Ignored => !Proxy && State==EchoState.Towed && Closing>0 && Held==0;
         int shownHeld,shownTotal;
         string summary;
         uint rngState = 0x9E3779B9u;

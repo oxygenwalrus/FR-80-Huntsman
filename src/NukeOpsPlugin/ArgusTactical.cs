@@ -128,9 +128,9 @@ namespace NukeOps.NX
 
         static void ConfigureTactics(ConfigFile config)
         {
-            autoIsolation = Modes.Shared(config.Bind(Section, "Auto Threat Isolation", false, "Dim clutter around a tracking or guiding emitter."), "isolate");
+            autoIsolation = Modes.Shared(config.Bind(Section, "Auto Threat Isolation", false, "When an enemy radar tracks you or guides a missile at you, highlight it: its marker stays bright and unrelated markers fade or are hidden."), "isolate");
             ReticlePriority = config.Bind(Section, "Reticle Emitter Priority", true, "Favor an isolated emitter in the manual lock reticle.");
-            focus = config.Bind(Section, "Threat Isolation Focus Key", KeyCode.None, "Toggle focus on a known emitter.");
+            focus = config.Bind(Section, "Threat Isolation Focus Key", KeyCode.None, "Highlight radar on and off: mark the most dangerous enemy radar and quiet the rest of the visor.");
             designate = config.Bind(Section, "WSO Quick-Designate Key", KeyCode.None, "Designate an observed emitter in single player.");
         }
 
@@ -370,6 +370,7 @@ namespace NukeOps.NX
                 next.PreferredNotch = TalosRules.Notch(notchBearing, heading, out next.NotchLeft, out next.NotchRight,
                     previous.Notch ? previous.PreferredNotch : float.NaN);
             Defence(ref next, heading, origin);
+            ReadDefences();
             Emit(ArgusCueId.TalosEmitterDown, previous.Isolation && next.Isolation && previous.Isolated.Unit != null
                 && previous.Isolated.Unit.disabled, ArgusSeverity.Info, previous.Isolated, heading, now);
             Talos = next;
@@ -648,8 +649,8 @@ namespace NukeOps.NX
             storeInfo[index] = info;
             var label = Match(info)?.label ?? (info.shortName ?? info.weaponName ?? "STORE").ToUpperInvariant();
             storeLabels[index] = label;
-            storePrompts[index] = "SWP -> " + label;
-            storeBanners[index] = "ARGUS: " + storePrompts[index];
+            storePrompts[index] = "BEST WEAPON: " + label;
+            storeBanners[index] = "ARGUS: USE " + label;            // the cockpit strip is too narrow for the visor's words
         }
 
         internal string CounterFireWeapon(TalosThreat emitter)
@@ -690,7 +691,7 @@ namespace NukeOps.NX
             else if (engaging) ArgusRules.Banner(ref state, EngagingBanner, ArgusSeverity.Info);
         }
 
-        // "TALOS: 2X MSL - SATURATED"
+        // "TALOS: 2X MSL - LASER TOO LATE"
         string SaturatedText(int missiles)
         {
             int count = Math.Min(missiles, 9);

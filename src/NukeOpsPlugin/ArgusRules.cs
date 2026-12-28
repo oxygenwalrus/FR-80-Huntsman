@@ -28,6 +28,11 @@ namespace NukeOps.NX
             mode == ArgusMode.Full ? ArgusMode.Combat :
             mode == ArgusMode.Combat ? ArgusMode.Standby : ArgusMode.Full;
 
+        /// <summary>The state ARGUS runs in. Standby as a state means switched off; Standby as the pilot's setting only hides the
+        /// visor, so it runs as Combat (nothing extra to show) with every warning and defence working.</summary>
+        internal static ArgusMode Running(bool enabled, ArgusMode setting) =>
+            !enabled ? ArgusMode.Standby : setting == ArgusMode.Standby ? ArgusMode.Combat : setting;
+
         internal static ArgusState Fuel(ArgusMode mode, float kg, float capacity, int reserve)
         {
             bool bingo = (mode == ArgusMode.Full || mode == ArgusMode.Combat)
@@ -116,14 +121,15 @@ namespace NukeOps.NX
             "TALOS: " + kind + " " + Course(bearing, km) + (weapon != null ? " - " + weapon : "");
 
         internal static string SaturatedBanner(int missiles) =>
-            missiles > 0 ? Talos + System.Math.Min(missiles, 9) + "X MSL - SATURATED" : Talos + HadesSaturated;
+            missiles > 0 ? Talos + System.Math.Min(missiles, 9) + "X MSL - " + HadesSaturated : Talos + HadesSaturated;
 
         // One vocabulary: the visor pill shows these words, the cockpit banner shows them after the "TALOS: " source tag.
         internal const string Talos = "TALOS: ", Argus = "ARGUS: ";
-        internal const string HadesSaturated = "HADES SATURATED", HadesMaskedLeft = "HADES MASKED - ROLL L",
-            HadesMaskedRight = "HADES MASKED - ROLL R", HadesTurnLeft = "HADES - TURN L", HadesTurnRight = "HADES - TURN R",
-            HadesHasIt = "HADES HAS IT - HOLD", HadesEngaging = "HADES ENGAGING", HadesReady = "HADES READY",
-            HadesLowCap = "HADES LOW CAP", EmitterIsolated = "EMITTER ISOLATED", BaysOpen = "BAYS OPEN - RADAR";
+        // An order starts with its verb and names the laser as what it is, not by its project name.
+        internal const string HadesSaturated = "LASER TOO LATE", HadesMaskedLeft = "ROLL LEFT FOR LASER",
+            HadesMaskedRight = "ROLL RIGHT FOR LASER", HadesTurnLeft = "TURN LEFT FOR LASER", HadesTurnRight = "TURN RIGHT FOR LASER",
+            HadesHasIt = "LASER HAS IT - FLY STRAIGHT", HadesEngaging = "LASER FIRING", HadesReady = "LASER READY",
+            HadesLowCap = "LASER CHARGING", EmitterIsolated = "RADAR HIGHLIGHTED", BaysOpen = "BAYS OPEN - RADAR";
 
         /// <summary>A banner without its "TALOS: " / "ARGUS: " source tag (the cockpit ticker marks the source with its pip).</summary>
         internal static string Untagged(string banner)

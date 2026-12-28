@@ -276,28 +276,37 @@ namespace NukeOps.NX
 
 #if NXF_ARGUS
         internal Missile EngagedMissile => Engaging ? target : null;
+        /// <summary>False: the laser would not fire by itself at all. capReady: it could start now.</summary>
         internal bool ReadTelemetry(out Transform mount, out bool capReady)
         {
+            var hold = ReadHold(out mount);
+            capReady = hold == LaserHold.None;
+            return capReady || hold == LaserHold.Charging || hold == LaserHold.Pulse;
+        }
+
+        /// <summary>What keeps the laser from firing by itself now: the same gates Tick applies before it engages, in its order.
+        /// Shown to the pilot, so a laser that stays quiet says why.</summary>
+        internal LaserHold ReadHold(out Transform mount)
+        {
             mount = null;
-            capReady = false;
-            if (!isActiveAndEnabled || broken || !HadesDefence.On) return false;
             var station = LaserStation();
             var laser = station != null ? LaserOf(station) : null;
-            if (laser == null) return false;
-            // The same gates Tick applies before it engages: report Off when Hades would not act.
+            if (laser == null) return LaserHold.NotFitted;
+            if (!HadesDefence.On) return LaserHold.Off;
+            if (broken || !isActiveAndEnabled) return LaserHold.Failed;
             var ac = Aircraft;
             bool selected = wm != null && HadesDefence.StationIsLaser(wm.currentWeaponStation);
-            if (!selected && !Cfg.autoDeploy) return false;
-            if (selected && (wm.GetTargetList().Count > 0 || Time.timeSinceLevelLoad - pilotFire < Cfg.pilotYield)) return false;
+            if (selected && (wm.GetTargetList().Count > 0 || Time.timeSinceLevelLoad - pilotFire < Cfg.pilotYield)) return LaserHold.Pilot;
+            if (!selected && !Cfg.autoDeploy) return LaserHold.NotSelected;
             bool podOut = pod == null || pod.PodOut;
-            if (podOut ? station.SafetyIsOn(ac) : ac.gearState != LandingGear.GearState.LockedRetracted) return false;
+            bool gearUp = ac.gearState == LandingGear.GearState.LockedRetracted;
+            if (podOut ? station.SafetyIsOn(ac) : !gearUp) return gearUp ? LaserHold.Ground : LaserHold.Gear;
             mount = laser.transform;
-            var supply = Aircraft.GetPowerSupply();
-            capReady = supply != null && supply.GetCharge() >= Cfg.startCharge;
 #if NXF_HADES
-            if (LaserPulse.Recovering(Aircraft)) capReady = false;     // Tick holds off then too
+            if (LaserPulse.Recovering(ac)) return LaserHold.Pulse;     // Tick holds off then too
 #endif
-            return true;
+            var supply = ac.GetPowerSupply();
+            return supply != null && supply.GetCharge() >= Cfg.startCharge ? LaserHold.None : LaserHold.Charging;
         }
 
         internal bool Fitted => LaserStation() != null;             // a laser is in this loadout
@@ -398,7 +407,7 @@ namespace NukeOps.NX
             bool mine = wm != null && wm.currentWeaponStation == st;                      // the station the defence sends to is the selected one
             bool selected = wm != null && HadesDefence.StationIsLaser(wm.currentWeaponStation);   // either laser: they share the turret
             bool pilotOwns = selected && (wm.GetTargetList().Count > 0 || now - pilotFire < Cfg.pilotYield);
-            if (pilotOwns) { Drop(); return; }                                              // the pilot's laser: send nothing, keep nothing
+            if (pilotOwns) { Refuse(RPilot, 0f); Drop(); return; }                          // the pilot's laser: send nothing, keep nothing
             if (!selected && !Cfg.autoDeploy) { Refuse(RNotSelected, 0f); Release(); return; }   // DEC-0288 b: only while the laser is selected
             bool podOut = pod == null || pod.PodOut;
             // weapon safety (gear out / on the ground: WeaponStation.SafetyIsOn); a pod still turning out holds the trigger (LaserTurret.BeforeFire), not SafetyIsOn, so until it is out only the gear is asked
@@ -565,7 +574,8 @@ namespace NukeOps.NX
         // Why the automatic mode is not engaging (hotfix pod_lockout: the flight log must show it). One code at a time, written to the log only when it changes (nothing per frame):
         // 0 = nothing holds it, RGear = the gear is not locked up, RGround = the game's ground safety, RNotSelected = the laser is not selected and auto_deploy is 0,
         // RCharge = a missile is in limits but the capacitor is below the start charge.
-        const int RGear = 1, RGround = 2, RNotSelected = 3, RCharge = 4, RPulse = 5;
+        // RPilot = the pilot has the laser: it is selected with a target locked, or its trigger was pulled a moment ago.
+        const int RGear = 1, RGround = 2, RNotSelected = 3, RCharge = 4, RPulse = 5, RPilot = 6;
         int refusal;
         bool chargeBlocked;
 
@@ -581,8 +591,9 @@ namespace NukeOps.NX
                 case RGround: Plugin.Log.LogInfo($"Hades on {ac.name}: held off, the game's ground safety is on (radar altitude under 0.5 m)"); break;
                 case RNotSelected: Plugin.Log.LogInfo($"Hades on {ac.name}: held off, the laser is not selected and the pod does not deploy on a threat"); break;
                 case RPulse: Plugin.Log.LogInfo($"Hades on {ac.name}: held off, recovering after a pulse"); break;
+                case RPilot: Plugin.Log.LogInfo($"Hades on {ac.name}: held off, the pilot has the laser (selected with a target locked, or just fired)"); break;
                 case RCharge: Plugin.Log.LogInfo($"Hades on {ac.name}: a missile is in limits but the charge is {charge:P0}, under the {Cfg.startCharge:P0} needed to start; not engaging"); break;
-                default: Plugin.Log.LogInfo($"Hades on {ac.name}: no longer held off (was {(was == RGear ? "gear" : was == RGround ? "ground safety" : was == RNotSelected ? "not selected" : was == RPulse ? "pulse recovery" : "charge")}); gear {gear}, charge {charge:P0}"); break;
+                default: Plugin.Log.LogInfo($"Hades on {ac.name}: no longer held off (was {(was == RGear ? "gear" : was == RGround ? "ground safety" : was == RNotSelected ? "not selected" : was == RPulse ? "pulse recovery" : was == RPilot ? "the pilot had the laser" : "charge")}); gear {gear}, charge {charge:P0}"); break;
             }
         }
 

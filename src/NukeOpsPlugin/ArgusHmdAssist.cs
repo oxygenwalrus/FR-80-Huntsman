@@ -6,28 +6,29 @@ namespace NukeOps.NX
     // notch window, landing tunnel. Missile threats also carry a closing clock and the countermeasure word when it would work.
     internal sealed partial class ArgusHmd
     {
-        Cue pullCue, missileCue, echoCue;
+        Cue pullCue, missileCue, echoCue, statusCue;
+        bool statusShown;
+        long statusKey;
+        string statusLine;
         EchoDecoyDriver echoDisplay;
         readonly Cue[] salvoClocks = new Cue[2];
 
-        static string LadderWord(TalosBus bus, Missile missile, string fallback)
+        // The words beside a missile (DefenceWords.Threat): what the pilot must do, else what the jet is doing about it.
+        string MissileWords(TalosBus bus, Missile missile, float timeToGo, out string detail)
         {
-            if (bus == null || missile == null) return fallback;
-            for (int i = 0; i < bus.LadderCount; i++)
+            detail = null;
+            for (int i = 0; bus != null && missile != null && i < bus.LadderCount; i++)
             {
                 if (bus.LadderMissile(i) != missile) continue;
+                ref readonly var inbound = ref bus.LadderIncoming(i);
                 var call = bus.LadderCall(i);
-                if (call.Effect == Effect.Beaten) return "MSL";
-                if ((call.Do & Act.Break) != 0) return "BREAK";
-                if (bus.LadderCaptured(i)) return "MSL";
-                if ((call.Do & Act.Flares) != 0) return "FLARE";
-                if ((call.Do & Act.Jam) != 0) return "JAM";
-                if ((call.Do & Act.Laser) != 0) return "HADES";
-                if ((call.Do & Act.Move) != 0) return "MOVE";
-                return "MSL";
+                return DefenceWords.Threat(inbound, call, DefenceWords.Press(inbound, call, autoPress, hasFlares, hasJammer), buttonNow, buttonSet, out detail);
             }
-            return fallback;
+            return CueWord(OffLadderCue(missile, timeToGo)) ?? DefenceWords.Missile;
         }
+        bool autoPress;                         // ARGUS presses the countermeasure button itself now
+        Decoy buttonNow;                        // what the button is doing
+        Decoy? buttonSet;                       // and what it is set to (ArgusAutoCm.Picked)
         float nextStores;
         bool hasFlares = true, hasJammer;
         ArgusGuides.GuideKind topGuide;
@@ -111,20 +112,22 @@ namespace NukeOps.NX
                 threat = t;
             }
             if (!(threat.Unit is Missile urgent) || urgent == null) return false;
-            if (!LadderCue(bus, urgent, out cue))
-            {
-                cue = MissileCue(urgent, threat.TimeToGo);
-                // Left off the ladder because it no longer points at us (decoyed, overshooting): the decoy word, never BREAK
-                // (bench: a jammed SAM flying past called BREAK).
-                if (cue == ArgusGuides.DefenceCue.Break && aircraft != null && Vector3.Angle(urgent.transform.forward,
-                        aircraft.GlobalPosition().AsVector3() - urgent.GlobalPosition().AsVector3()) >= 50f)
-                    cue = ArgusGuides.DefenceCue.None;
-            }
+            if (!LadderCue(bus, urgent, out cue)) cue = OffLadderCue(urgent, threat.TimeToGo);
             return true;
         }
 
+        // Off the ladder: it no longer points at us (decoyed, overshooting: nothing to press, never BREAK; bench: a jammed SAM
+        // flying past called BREAK), or the ladder is full.
+        ArgusGuides.DefenceCue OffLadderCue(Missile missile, float timeToGo)
+        {
+            var aircraft = storesOf;
+            if (missile == null || aircraft == null || Vector3.Angle(missile.transform.forward,
+                    aircraft.GlobalPosition().AsVector3() - missile.GlobalPosition().AsVector3()) >= 50f) return ArgusGuides.DefenceCue.None;
+            return ArgusGuides.MissileCue(missile.GetSeekerType(), timeToGo, hasFlares, hasJammer);
+        }
+
         // The ladder has the last word on a missile it answers: no BREAK while the laser burns it, the tow has it or a decoy is
-        // working, and the flare / jam word when the ladder asks for them.
+        // working, and the flare / jam word when the ladder asks for them or the pilot must press.
         bool LadderCue(TalosBus bus, Missile missile, out ArgusGuides.DefenceCue cue)
         {
             cue = ArgusGuides.DefenceCue.None;
@@ -134,20 +137,24 @@ namespace NukeOps.NX
                 if (bus.LadderMissile(i) != missile) continue;
                 var call = bus.LadderCall(i);
                 if (call.Effect == Effect.Beaten || call.Effect == Effect.Working) return true;
+                // With the automatic countermeasures off the ladder never asks for flares or the jammer; the pilot still needs the word.
+                var press = DefenceWords.Press(bus.LadderIncoming(i), call, autoPress, hasFlares, hasJammer);
                 if ((call.Do & Act.Break) != 0) cue = ArgusGuides.DefenceCue.Break;
-                else if ((call.Do & Act.Flares) != 0 && hasFlares) cue = ArgusGuides.DefenceCue.Flare;
-                else if ((call.Do & Act.Jam) != 0 && hasJammer) cue = ArgusGuides.DefenceCue.Jam;
+                else if (press == Decoy.Flare || ((call.Do & Act.Flares) != 0 && hasFlares)) cue = ArgusGuides.DefenceCue.Flare;
+                else if (press == Decoy.Jam || ((call.Do & Act.Jam) != 0 && hasJammer)) cue = ArgusGuides.DefenceCue.Jam;
                 return true;
             }
             return false;
         }
 
-        ArgusGuides.DefenceCue MissileCue(Missile missile, float timeToGo) =>
-            ArgusGuides.MissileCue(missile.GetSeekerType(), timeToGo, hasFlares, hasJammer);
-
         // What we can defend with, once a second. No flare ejector found is treated as unknown (cue allowed); a jammer must be there.
+        Aircraft storesOf;
         void CheckStores(Aircraft aircraft)
         {
+            storesOf = aircraft;
+            autoPress = ArgusAutoCm.Automatic(aircraft);
+            buttonNow = ArgusAutoCm.Pressed(aircraft);
+            buttonSet = ArgusAutoCm.Picked(aircraft);
             if (Time.time < nextStores || aircraft == null) return;
             nextStores = Time.time + 1f;
             var flares = TalosBus.FindPartComponents<FlareEjector>(aircraft);
@@ -162,12 +169,15 @@ namespace NukeOps.NX
         {
             if (!threat.Positioned || float.IsInfinity(threat.TimeToGo) || !Project(camera, threat.Position, out var p)) return;
             var color = cue == ArgusGuides.DefenceCue.None ? ArgusStyle.Caution : ArgusStyle.Alert;
-            // Avoid triple "BREAK" when the boresight BREAK cue is already on screen.
-            string word = LadderWord(TalosBus.Local, threat.Unit as Missile, CueWord(cue));
-            if (word == "BREAK" && topGuide == ArgusGuides.GuideKind.Break) word = null;
-            bool diverted=echoDisplay && echoDisplay.Holding(threat.Unit as Missile);
-            missileCue.Begin(p, color, word, diverted ? "ECHO CAP" : null);
-            if(diverted) missileCue.Detail.color=Color.cyan;
+            string word = MissileWords(TalosBus.Local, threat.Unit as Missile, threat.TimeToGo, out string detail);
+            // Avoid triple "BREAK" when the boresight BREAK cue is already on screen: the button to press takes its place.
+            if (word == DefenceWords.Break && topGuide == ArgusGuides.GuideKind.Break) { word = detail; detail = null; }
+            bool diverted = echoDisplay && echoDisplay.Holding(threat.Unit as Missile);
+            if (!diverted && detail == DefenceWords.DecoyHasIt) detail = null;       // assessed as caught, but its seeker has not turned yet
+            // Red is an order. What the jet does by itself is amber.
+            if (word == DefenceWords.Flaring || word == DefenceWords.Jamming) color = ArgusStyle.Caution;
+            missileCue.Begin(p, color, word, detail);
+            if (diverted) missileCue.Detail.color = Color.cyan;
             Clock(missileCue, ArgusGuides.Clock(threat.TimeToGo), 30f, color);
             HadesMark(missileCue, new Vector2(42f, 22f), threat, TalosBus.Local != null ? TalosBus.Local.Talos.Hades : TalosHadesStatus.Off);
             missileCue.End();
@@ -197,7 +207,7 @@ namespace NukeOps.NX
             if(aircraft && ArgusOptions.MissileCues && EchoDecoy.On &&
                 EchoDecoy.ByAircraft.TryGetValue(aircraft,out echoDisplay) && echoDisplay)
             {
-                string state=echoDisplay.Status;
+                string state=statusShown ? null : echoDisplay.Status;      // the defence line says it during an attack
                 if(state!=null)
                 {
                     var tint=echoDisplay.Closing>echoDisplay.Held ? ArgusStyle.Caution :
@@ -242,15 +252,15 @@ namespace NukeOps.NX
                 {
                     var t = bus.Threat(j);
                     if (t.Unit != other || !t.Positioned || !Project(camera, t.Position, out _)) continue;
-                    DrawMissileClock(salvoClocks[used++], camera, t, MissileCue(other, t.TimeToGo));
+                    DrawMissileClock(salvoClocks[used++], camera, t, LadderCue(bus, other, out var cue) ? cue : OffLadderCue(other, t.TimeToGo));
                     break;
                 }
             }
         }
 
         internal static string CueWord(ArgusGuides.DefenceCue cue) =>
-            cue == ArgusGuides.DefenceCue.Flare ? "FLARE" : cue == ArgusGuides.DefenceCue.Jam ? "JAM"
-            : cue == ArgusGuides.DefenceCue.Break ? "BREAK" : null;
+            cue == ArgusGuides.DefenceCue.Flare ? DefenceWords.PressFlares : cue == ArgusGuides.DefenceCue.Jam ? DefenceWords.PressJammer
+            : cue == ArgusGuides.DefenceCue.Break ? DefenceWords.Break : null;
 
         // Smooth antialiased radial closing ring (full at 20 s, empties clockwise as the missile closes).
         static void Clock(Cue cue, float share, float radius, Color color)
@@ -260,6 +270,28 @@ namespace NukeOps.NX
             cue.Glyph(ArgusSprites.Ring, Vector2.zero, size, 0f, track);
             cue.Glyph(ArgusSprites.Ring, Vector2.zero, size, 0f, color, radial: true, fill: Mathf.Max(0.04f, share));
         }
+
+        // ---- The automatic defences in one line ----
+
+        // On the second text line, which nothing else uses in a missile fight; in quiet flight it waits for a free line.
+        void DrawDefenceLine(TalosBus bus, bool lineTaken)
+        {
+            var s = bus.Defences;
+            long key = DefenceWords.StatusKey(s);
+            if (statusLine == null || key != statusKey)
+            {
+                statusKey = key;
+                var idle = ArgusStyle.Normal;
+                idle.a *= 0.55f;
+                statusLine = DefenceWords.Status(s, Hex(ArgusStyle.Normal), Hex(idle), Hex(ArgusStyle.Caution));
+            }
+            statusCue.Hide();
+            if (!statusShown || lineTaken) return;
+            statusCue.Begin(TextAt(statusCue, SecondLineY), Color.white, statusLine);
+            statusCue.End();
+        }
+
+        static string Hex(Color color) => "#" + ColorUtility.ToHtmlStringRGBA(color);
 
         // ---- Pull-up and break ----
 
@@ -324,7 +356,7 @@ namespace NukeOps.NX
         // ---- Shoot cue ----
 
         Cue shootCue;
-        static readonly string[] shootWords = { "SHOOT", "IN RNG", "HOLD" };
+        static readonly string[] shootWords = { "SHOOT", "IN RANGE", "OFF NOSE" };   // OrdnanceRules.ShootWord order
         internal const float RailHalf = 30f, RailX = 44f;
 
         /// <summary>Rail position of a range (root units, + up): the far end of the scale at the top.</summary>

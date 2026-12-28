@@ -122,7 +122,7 @@ namespace NukeOps.NX
             bus = TalosBus.Local;
             camera = null;
             ray = default;
-            if (failed || bus == null || hud == null || !hud.isActiveAndEnabled || !bus.Owns(hud.aircraft)
+            if (failed || bus == null || hud == null || !hud.isActiveAndEnabled || !bus.Owns(hud.aircraft) || !TalosBus.VisorOn
                 || !bus.Talos.Isolation || !bus.Talos.Isolated.Positioned || DynamicMap.mapMaximized) return false;
             var manager = SceneSingleton<CameraStateManager>.i;
             camera = manager != null ? manager.mainCamera : null;
@@ -195,6 +195,7 @@ namespace NukeOps.NX
             if (bus != null && (bus.LayoutSelected || bus.AutoLanding))
                 return bus.Effective == PilotLayout.A2A ? Contacts.Air :
                     bus.Effective == PilotLayout.A2G ? Contacts.Surface : Contacts.All;
+            if (bus != null && bus.AllContacts) return Contacts.All;
             var options = SceneSingleton<HUDOptions>.i;
             if (options == null) return Contacts.All;
             var presets = options.listModes;
@@ -211,18 +212,55 @@ namespace NukeOps.NX
 
         internal static bool CanCycle => Glass != null;
 
-        static string Label(Contacts mode) => mode == Contacts.Air ? "A/A" : mode == Contacts.Surface ? "A/G" : "ALL";
+        // The view the pilot has now. The game's own A/A and A/G buttons count while nothing was chosen here.
+        internal static ArgusWheelRules.View View
+        {
+            get
+            {
+                var bus = Glass;
+                if (bus != null && bus.LayoutSelected && bus.Layout == PilotLayout.LDG) return ArgusWheelRules.View.Landing;
+                var mode = ContactMode();
+                return mode == Contacts.Air ? ArgusWheelRules.View.Air : mode == Contacts.Surface ? ArgusWheelRules.View.Ground : ArgusWheelRules.View.All;
+            }
+        }
 
-        internal static string FilterPreview => Label(ContactMode()) + " > " + Label(ArgusWheelRules.Cycle(ContactMode()));
+        internal static string ViewPreview => ArgusWheelRules.ViewWord(View) + " > " + ArgusWheelRules.ViewWord(ArgusWheelRules.Next(View));
 
-        internal static string CycleFilter()
+        /// <summary>The one view control: the wheel, the radial menu and the view key all call this.</summary>
+        internal static string CycleView()
+        {
+            var next = ArgusWheelRules.Next(View);
+            SetView(next);
+            return "VIEW: " + ArgusWheelRules.ViewWord(next);
+        }
+
+        // ALL is the automatic state: the pages follow the flight again (combat portal, landing page) and nothing is hidden.
+        static void SetView(ArgusWheelRules.View view)
         {
             var bus = Glass;
-            var next = ArgusWheelRules.Cycle(ContactMode());
-            bus.LayoutSelected = true;
-            bus.Layout = next == Contacts.Air ? PilotLayout.A2A :
-                next == Contacts.Surface ? PilotLayout.A2G : PilotLayout.NAV;
-            return "HMD " + Label(next);
+            if (bus == null) return;
+            bus.LayoutSelected = view != ArgusWheelRules.View.All;
+            bus.AllContacts = view == ArgusWheelRules.View.All;
+            bus.Layout = view == ArgusWheelRules.View.Air ? PilotLayout.A2A : view == ArgusWheelRules.View.Ground ? PilotLayout.A2G :
+                view == ArgusWheelRules.View.Landing ? PilotLayout.LDG : PilotLayout.NAV;
+        }
+
+        /// <summary>Back to fully automatic, the game's own A/A and A/G buttons included (holding the view key).</summary>
+        internal static void ResetView()
+        {
+            SetView(ArgusWheelRules.View.All);
+            if (Glass != null) Glass.AllContacts = false;
+        }
+
+        internal static bool FlightPage => Glass != null && Glass.LayoutSelected && Glass.Layout == PilotLayout.NAV;
+
+        /// <summary>Keep the flight page up while a target is locked (the combat page takes its place otherwise).</summary>
+        internal static string ToggleFlightPage()
+        {
+            bool on = !FlightPage;
+            SetView(ArgusWheelRules.View.All);
+            if (on && Glass != null) Glass.LayoutSelected = true;
+            return on ? "FLIGHT PAGE HELD" : "FLIGHT PAGE AUTO";
         }
 
         internal static bool Visible(Contacts mode, TalosBus bus, Unit unit, bool selected = false)

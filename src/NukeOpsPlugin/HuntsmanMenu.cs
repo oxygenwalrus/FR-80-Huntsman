@@ -8,15 +8,15 @@ namespace NukeOps.NX
     internal sealed partial class ArgusWheel
     {
         enum Page { Flight, Displays, Tasks }
-        enum Command { Das, Layout, Displays, Tasks, Cancel, Alarm, Visor, Filter,
-            ZoomIn, ZoomOut, Threats, AutoLayout, Back, Night, Auto, Settings }
+        enum Command { Das, View, Displays, Tasks, Cancel, Alarm, Visor, Defences,
+            ZoomIn, ZoomOut, Threats, FlightPage, Back, Night, Auto, Settings }
         static readonly string[] labels = {
-            "DAS VIEW", "LAYOUT", "DISPLAYS >", "ARGUS >", "CANCEL", "HUSH ALARM", "VISOR LEVEL", "HUD FILTER",
-            "ZOOM IN", "ZOOM OUT", "TAC FILTER", "AUTO LAYOUT", "BACK", "DAS NIGHT", "DAS AUTO", "SETTINGS >"
+            "DAS VIEW", "VIEW", "DISPLAYS >", "ARGUS >", "CANCEL", "HUSH ALARM", "VISOR ON/OFF", "AUTO DEFENCES",
+            "ZOOM IN", "ZOOM OUT", "TAC FILTER", "FLIGHT PAGE", "BACK", "DAS NIGHT", "DAS AUTO", "SETTINGS >"
         };
         static readonly string[] details = {
-            "CYCLE VIEW", "", "MAP AND DAS", "PILOT TASKS", "CLOSE MENU", "SILENCE ALERT", "", "",
-            "SHORTER RANGE", "LONGER RANGE", "CYCLE THREATS", "RESTORE AUTO", "FLIGHT MENU", "WHITE NIGHT", "ADAPT TO LIGHT", "VISOR OPTIONS"
+            "SEE THROUGH THE JET", "", "MAP AND DAS", "PILOT TASKS", "CLOSE MENU", "SILENCE ALERT", "", "",
+            "SHORTER RANGE", "LONGER RANGE", "CYCLE THREATS", "", "FLIGHT MENU", "WHITE NIGHT", "ADAPT TO LIGHT", "VISOR OPTIONS"
         };
         static ArgusWheel instance;
         TalosBus menuOwner;
@@ -65,7 +65,8 @@ namespace NukeOps.NX
             if (!armed && held) armed = true;
             if (armed && !held)
             {
-                if (panel != null || selected < 0) { Close(); return; }
+                if (panel != null) { Close(); return; }
+                if (selected < 0) { bus.MenuMessage("NOTHING CHOSEN", true); Close(); return; }
                 string why = Reason(bus, selected);
                 if (why != null) { bus.MenuMessage(why, true); Close(); return; }
                 if (page == Page.Tasks) { bus.Do(ArgusWheelRules.Tasks[selected]); Close(); return; }
@@ -97,8 +98,9 @@ namespace NukeOps.NX
             if (Tasks) return bus.Preview(ArgusWheelRules.Tasks[i]);
             switch (Choice(i))
             {
-                case Command.Layout: return ArgusDasInput.Panel.NextLayout;
-                case Command.Filter: return bus.Preview(WheelItem.ContactMode);
+                case Command.View: return bus.Preview(WheelItem.ContactMode);
+                case Command.Defences: return ModeRules.Word(Modes.Automatic) + " > " + ModeRules.Word(ModeRules.Next(Modes.Automatic));
+                case Command.FlightPage: return TalosIsolation.FlightPage ? "BACK TO AUTO" : "KEEP IT UP";
                 case Command.Visor: return bus.Preview(WheelItem.Visor);
                 default: return details[(int)Choice(i)];
             }
@@ -110,12 +112,13 @@ namespace NukeOps.NX
             {
                 case Command.Tasks: return ArgusOptions.Enabled && ArgusOptions.Wheel ? null : "ARGUS WHEEL OFF";
                 case Command.Alarm: return ArgusAudio.Nagging ? null : "NO ALARM";
-                case Command.Filter: return bus.Unavailable(WheelItem.ContactMode);
-                case Command.Visor: return ArgusOptions.Enabled ? null : "ARGUS OFF";
+                case Command.View: case Command.FlightPage: return bus.Unavailable(WheelItem.ContactMode);
+                case Command.Defences: return !ArgusOptions.Enabled ? "ARGUS IS OFF" : Modes.HostSets ? "THE HOST DECIDES" : Modes.MpBlocked ? "OFF ONLINE" : null;
+                case Command.Visor: return ArgusOptions.Enabled ? null : "ARGUS IS OFF";
                 case Command.ZoomIn: case Command.ZoomOut: case Command.Threats:
                     var map = HuntsmenRadarMap.ForMenu(bus);
                     return map == null ? "TAC OFF" : map.Limit(Choice(i) == Command.ZoomIn ? -1 : Choice(i) == Command.ZoomOut ? 1 : 0);
-                case Command.Settings: case Command.Layout: case Command.AutoLayout:
+                case Command.Settings:
                     return ArgusDasInput.Ready ? null : "VISOR OFFLINE";
                 case Command.Das: case Command.Night: case Command.Auto:
                     if (ArgusDasInput.StandaloneActive()) return "VISR ACTIVE";
@@ -140,14 +143,17 @@ namespace NukeOps.NX
                     armed = false;
                     expires = Time.unscaledTime + 30f;
                     return;
-                case Command.Layout: case Command.AutoLayout:
-                    bus.MenuMessage(ArgusDasInput.Panel.ChangeLayout(command == Command.Layout));
+                case Command.View: bus.Do(WheelItem.ContactMode); break;
+                case Command.FlightPage: bus.MenuMessage(TalosIsolation.ToggleFlightPage()); break;
+                case Command.Defences:
+                    Modes.Automatic = ModeRules.Next(Modes.Automatic);
+                    bus.MenuMessage("AUTO DEFENCES: " + ModeRules.Word(Modes.Automatic));
+                    bus.ShowDefencesFor(TalosBus.StatusOnChange);
                     break;
                 case Command.ZoomIn: case Command.ZoomOut: case Command.Threats:
                     HuntsmenRadarMap.ForMenu(bus)?.AdjustMap(command == Command.ZoomIn ? -1 : command == Command.ZoomOut ? 1 : 0);
                     break;
                 case Command.Visor: bus.Do(WheelItem.Visor); break;
-                case Command.Filter: bus.Do(WheelItem.ContactMode); break;
                 case Command.Alarm: if (ArgusAudio.Hush()) bus.Hushed(); break;
             }
             Close();

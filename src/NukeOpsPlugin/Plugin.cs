@@ -98,7 +98,7 @@ namespace NukeOps.NX
                 var tow = Config.Bind(EchoDecoy.Section,EchoDecoy.Key,true,EchoDecoy.Description);
                 EchoDecoy.ManualKey=Config.Bind(EchoDecoy.Section,"Deploy towed decoy",UnityEngine.KeyCode.Insert,
                     "Deploy ECHO. Hold Shift and press this key to cut the tow. Works with automatic deployment off. None disables the key.");
-                EchoDecoy.Setting = Modes.Shared(tow, "echo");
+                EchoDecoy.Setting = Modes.Automation(tow, "echo");
                 EchoDecoy.SetEnabled(tow.Value);
                 tow.SettingChanged += (_, e) => EchoDecoy.SetEnabled(tow.Value);
                 Modes.Changed += () => EchoDecoy.SetEnabled(tow.Value);
@@ -156,7 +156,7 @@ namespace NukeOps.NX
             Guard("Hades setting", () =>
             {
                 HadesAuto = Config.Bind(HadesDefence.Section, HadesDefence.Key, false, HadesDefence.Description);
-                Modes.Shared(HadesAuto, "hades");
+                Modes.Automation(HadesAuto, "hades");
                 Modes.Changed += HadesDefence.OnSettingChanged;
                 HadesAuto.SettingChanged += (s, e) => HadesDefence.OnSettingChanged();
             });

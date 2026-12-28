@@ -25,7 +25,7 @@ namespace NukeOps.NX
             ConfigureOptics(config);
             gpu = config.Bind(Section,"D19 shader",true,"Depth-based terrain and cockpit composition. Disable for sampled terrain.");
             resolution = config.Bind(Section,"Relief resolution",1f,new ConfigDescription("Relative width and height of the terrain pass.",new AcceptableValueRange<float>(.5f,1)));
-            layoutKey = config.Bind(Section,"Cycle layout",KeyCode.BackQuote,"Tap for NAV, A2A, A2G, LDG. Hold to restore the configured map.");
+            layoutKey = config.Bind(Section,"Cycle layout",KeyCode.BackQuote,"The view key. Tap: all contacts, air only, ground only, landing page. Hold: back to automatic.");
             viewKey = config.Bind(Section,"Cycle DAS",KeyCode.Z,"Tap to toggle the last visor mode. Hold and use arrows or A for Auto.");
             opacity = config.Bind(Section,"Airframe opacity",0f,new ConfigDescription("Minimum exterior opacity when looking through the airframe. Zero for crystal-clear see-through.",new AcceptableValueRange<float>(0f,.6f)));
             tint = config.Bind(Section,"Night grade",1f,new ConfigDescription("White monochrome night vision. Use 1 for full desaturation.",new AcceptableValueRange<float>(0,1)));
@@ -370,8 +370,8 @@ namespace NukeOps.NX
             if (layoutPressed && !Input.GetKey(layoutKey.Value))
             {
                 layoutPressed = false;
-                bus.LayoutSelected = Time.unscaledTime-layoutStart < .6f;
-                bus.Layout = bus.LayoutSelected ? (PilotLayout)(((int)bus.Layout+1)%4) : PilotLayout.NAV;
+                if (Time.unscaledTime-layoutStart < .6f) TalosIsolation.CycleView();
+                else TalosIsolation.ResetView();
                 notice = Time.unscaledTime + 2;
                 refresh = 0;
             }
@@ -495,7 +495,7 @@ namespace NukeOps.NX
                 aperture.Update(effectiveOpening,opacity.Value,IsSphere ? darkness*tint.Value*ArgusDasRules.Signal(damage) : 0f);
             }
             Vector3 nose = main.transform.InverseTransformDirection(transform.forward);
-            bool show = !defending && telemetry.Value && TalosBus.Overlay.Value && nose.z < HuntsmanPhysicalHud.BearingCos && law != null;
+            bool show = !defending && telemetry.Value && TalosBus.VisorOn && nose.z < HuntsmanPhysicalHud.BearingCos && law != null;
             bool showMode = !defending && notice > Time.unscaledTime;
             root.gameObject.SetActive(adjusting || menu || show || showMode);
             if (!root.gameObject.activeSelf) return;
@@ -532,7 +532,7 @@ namespace NukeOps.NX
             string status=standby ? "VISR" : dropout ? "FAIL" : damage>.42f ? "DEG" : final>.5f && synth ? "FINAL" : !fineDetail ? "MIN" : "";
             if (notice>Time.unscaledTime && status=="" && Mathf.Abs(revealScale-1)>.01f) status=$"{revealScale*100:0}%";
             if (notice>Time.unscaledTime && status=="" && IsFalseColour) status=ColourLabel.ToUpperInvariant();
-            mode.text = $"{bus.Effective}  DAS {name} {status}".TrimEnd();
+            mode.text = $"VIEW {ArgusWheelRules.ViewWord(TalosIsolation.View)}   DAS {name} {status}".TrimEnd();
             left.color = right.color = mode.color = Ink;
             if (!show) return;
             // The game's HUD font has no degree sign; the game's AOA reading is a bare number too.

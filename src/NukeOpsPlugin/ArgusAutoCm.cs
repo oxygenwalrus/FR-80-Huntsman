@@ -29,7 +29,7 @@ namespace NukeOps.NX
 
         internal static void Start(ConfigFile config)
         {
-            on = Modes.Shared(config.Bind(ArgusOptions.Main, "Auto flares and jammer", false,
+            on = Modes.Automation(config.Bind(ArgusOptions.Main, "Auto flares and jammer", false,
                 "ARGUS drops flares against heat missiles and runs the radar jammer against radar missiles for you. The laser gets the power first. Your own button and station choice win. Online only if the host allows automation."), "autocm");
             if (instance != null) return;
             try
@@ -82,12 +82,33 @@ namespace NukeOps.NX
             return hidden || breaks;
         }
 
+        /// <summary>The switch, for the status line: on, and allowed in this session.</summary>
+        internal static bool On => Allowed && ArgusOptions.Enabled && instance != null && instance.isActiveAndEnabled;
+
+        /// <summary>ARGUS would press the button itself now: switched on, off the ground, and the pilot's hand is not on it.</summary>
+        internal static bool Automatic(Aircraft ac) => On && ac != null && ac.countermeasureManager != null && ac.radarAlt > AutoCmRules.MinHeight
+            && !(GameManager.playerInput != null && GameManager.playerInput.GetButton("Countermeasures"));
+
+        /// <summary>What the countermeasure button is set to, whoever set it: None for anything but flares and the jammer (the towed
+        /// decoy has a station too), null when it cannot be read.</summary>
+        internal static Decoy? Picked(Aircraft ac)
+        {
+            var cm = ac != null ? ac.countermeasureManager : null;
+            if (cm == null || !(stationList?.GetValue(cm) is IList stations)) return null;
+            int? index = cm.activeIndex;
+            if (!index.HasValue || index.Value < 0 || index.Value >= stations.Count) return null;
+            var ejectors = stationEjectors?.GetValue(stations[index.Value]) as IList;
+            if (ejectors == null || ejectors.Count == 0) return null;
+            return ejectors[0] is FlareEjector ? Decoy.Flare : ejectors[0] is RadarJammer ? Decoy.Jam : Decoy.None;
+        }
+
+        /// <summary>What the held button is doing now, whoever holds it.</summary>
+        internal static Decoy Pressed(Aircraft ac) => ac != null && ac.countermeasureTrigger ? Picked(ac) ?? Decoy.None : Decoy.None;
+
         internal static Kit Available(Aircraft ac)
         {
             var cm = ac.countermeasureManager;
-            if (cm == null || instance == null || !instance.isActiveAndEnabled || !Allowed ||
-                !ArgusOptions.Enabled || ac.radarAlt <= AutoCmRules.MinHeight ||
-                (GameManager.playerInput != null && GameManager.playerInput.GetButton("Countermeasures"))) return default;
+            if (!Automatic(ac)) return default;
             int index = Loaded<FlareEjector>(cm);
             return new Kit {
                 Flares = index >= 0 && stationList.GetValue(cm) is IList stations ? (int)stationAmmo.GetValue(stations[index]) : 0,

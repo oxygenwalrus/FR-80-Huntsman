@@ -357,23 +357,23 @@ namespace NukeOps.NX
                 case ShotWord.TrackLost: text = "TRACK LOST - LOOK FOR HIM"; color = ArgusStyle.Alert; break;
                 case ShotWord.LaserLost: text = "KEEP IT LASED"; color = ArgusStyle.Alert; break;
                 case ShotWord.RadarQuiet: text = "RADAR WENT QUIET"; color = ArgusStyle.Caution; break;
-                case ShotWord.NotLased: text = "HOLD - NOT LASED"; color = ArgusStyle.Caution; break;
-                case ShotWord.NoLaser: text = "HOLD - NO LASER"; color = ArgusStyle.Caution; break;
-                case ShotWord.OffNose: text = "HOLD - OFF NOSE"; color = ArgusStyle.Caution; break;
+                case ShotWord.NotLased: text = "DON'T FIRE - NOT LASED"; color = ArgusStyle.Caution; break;
+                case ShotWord.NoLaser: text = "DON'T FIRE - NO LASER"; color = ArgusStyle.Caution; break;
+                case ShotWord.OffNose: text = "DON'T FIRE - OFF NOSE"; color = ArgusStyle.Caution; break;
                 case ShotWord.Support: text = supportWords[Mathf.Clamp(Mathf.CeilToInt(shot.Seconds), 0, supportWords.Length - 1)]; color = ArgusStyle.Caution; break;
                 case ShotWord.Free: text = "FREE"; break;
                 case ShotWord.Hit: text = "HIT"; break;
                 case ShotWord.Again: text = "SHOOT AGAIN"; break;
                 case ShotWord.Pop: text = "POP NOW"; break;
-                case ShotWord.Notching: text = "HOLD - NOTCHING"; color = ArgusStyle.Caution; break;
-                case ShotWord.LowClutter: text = "HOLD - IN CLUTTER"; color = ArgusStyle.Caution; break;
-                case ShotWord.Jamming: text = "HOLD - JAMMING"; color = ArgusStyle.Caution; break;
-                case ShotWord.Faint: text = "HOLD - TOO FAINT"; color = ArgusStyle.Caution; break;
-                case ShotWord.Masked: text = "HOLD - MASKED"; color = ArgusStyle.Caution; break;
-                case ShotWord.HeadOn: text = "HOLD - HEAD ON"; color = ArgusStyle.Caution; break;
+                case ShotWord.Notching: text = "DON'T FIRE - NOTCHING"; color = ArgusStyle.Caution; break;
+                case ShotWord.LowClutter: text = "DON'T FIRE - IN CLUTTER"; color = ArgusStyle.Caution; break;
+                case ShotWord.Jamming: text = "DON'T FIRE - JAMMING"; color = ArgusStyle.Caution; break;
+                case ShotWord.Faint: text = "DON'T FIRE - TOO FAINT"; color = ArgusStyle.Caution; break;
+                case ShotWord.Masked: text = "DON'T FIRE - BLOCKED"; color = ArgusStyle.Caution; break;
+                case ShotWord.HeadOn: text = "DON'T FIRE - HEAD ON"; color = ArgusStyle.Caution; break;
             }
-            if (text != null && shot.Cut.Found)        // HOLD becomes what to do about it
-                text = text.Replace("HOLD - ", "") + " - FLY " + (ArgusRules.Degrees(shot.Cut.Course) % 360).ToString("000")
+            if (text != null && shot.Cut.Found)        // DON'T FIRE becomes what to do about it
+                text = text.Replace("DON'T FIRE - ", "") + " - FLY " + (ArgusRules.Degrees(shot.Cut.Course) % 360).ToString("000")
                     + (shot.Cut.Climb ? " UP" : "") + " " + Mathf.CeilToInt(shot.Cut.Seconds) + "s";
             if (text != null) Set(0, text, color);
         }

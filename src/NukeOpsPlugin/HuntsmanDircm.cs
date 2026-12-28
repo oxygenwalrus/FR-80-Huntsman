@@ -19,7 +19,7 @@ namespace NukeOps.NX
 
         internal static void Bind(ConfigFile config)
         {
-            enabled = Modes.Shared(config.Bind(ArgusOptions.Main, "Automatic DIRCM", true,
+            enabled = Modes.Automation(config.Bind(ArgusOptions.Main, "Automatic DIRCM", true,
                 "IR lock disruption using the dorsal and ventral heads while ARGUS is active. Independent of auto flares. Online only if the host allows automation; the host runs it for players who joined."), "dircm");
             if (source == null || resistance == null || lose == null)
                 Plugin.Log.LogWarning("DIRCM unavailable: IR seeker API changed");
@@ -27,9 +27,21 @@ namespace NukeOps.NX
 
         internal byte Ready(Aircraft ac)
         {
-            if (failed || enabled == null || !Modes.Read(enabled) || !ArgusOptions.Enabled ||
-                Modes.MpBlocked || !ac || ac.disabled ||
-                source == null || resistance == null || lose == null) return 0;
+            if (failed || !On || !ac || ac.disabled || !Look(ac)) return 0;
+            var supply = ac.GetPowerSupply();
+            if (supply == null || supply.GetCharge() < .10f || supply.GetPowerAvailable() < .75f) return 0;
+            byte mask = 0;
+            for (int i=0; i<heads.Length; i++)
+                if (heads[i] && heads[i].gameObject.activeInHierarchy && heads[i].IsChildOf(ac.transform))
+                    mask |= (byte)(1 << i);
+            return mask;
+        }
+
+        /// <summary>Finds this aircraft's turret heads; false when the turrets cannot work here (also read with the switch off, so
+        /// the status line can say so).</summary>
+        internal bool Look(Aircraft ac)
+        {
+            if (failed || !ac || source == null || resistance == null || lose == null) return false;
             if (owner != ac || (retries>0 && (!heads[0] || !heads[1] || !heads[2]) && Time.time>=retryAt))
             {
                 if(owner!=ac) retries=3;
@@ -43,7 +55,7 @@ namespace NukeOps.NX
                 {
                     retries=0;
                     Plugin.Log.LogInfo("DIRCM delegated to Signal Horizon");
-                    return 0;
+                    return false;
                 }
                 DazzlerSkin.Apply(ac);
                 foreach (var part in ac.GetComponentsInChildren<Transform>(true))
@@ -56,13 +68,7 @@ namespace NukeOps.NX
                 if(heads[0] && heads[1] && heads[2])retries=0;
                 Plugin.Log.LogInfo($"DIRCM dorsal={heads[0] != null} bellyL={heads[1] != null} bellyR={heads[2] != null}");
             }
-            var supply = ac.GetPowerSupply();
-            if (supply == null || supply.GetCharge() < .10f || supply.GetPowerAvailable() < .75f) return 0;
-            byte mask = 0;
-            for (int i=0; i<heads.Length; i++)
-                if (heads[i] && heads[i].gameObject.activeInHierarchy && heads[i].IsChildOf(ac.transform))
-                    mask |= (byte)(1 << i);
-            return mask;
+            return true;
         }
 
         IRSeeker Locked(Missile m)
@@ -74,6 +80,17 @@ namespace NukeOps.NX
             var hit = source.GetValue(ir) as IRSource;
             return hit != null && hit.transform && hit == owner.GetIRSource() ? ir : null;
         }
+
+        /// <summary>A heat missile that has us in its seeker now.</summary>
+        internal bool Sees(Missile m) => owner && Locked(m);
+
+        /// <summary>Missiles whose lock the turrets broke in this look (ArgusDefence clears it).</summary>
+        internal readonly System.Collections.Generic.List<int> Broken = new System.Collections.Generic.List<int>();
+
+        // For the status line: the switch, and whether the heads are there and have the power to work.
+        internal static bool On => enabled != null && Modes.Read(enabled) && ArgusOptions.Enabled && !Modes.MpBlocked;
+        internal bool Fitted => !failed && heads[0] && heads[1] && heads[2];
+        internal bool Firing { get; private set; }
 
         internal byte Cover(Missile m, byte available)
         {
@@ -113,6 +130,7 @@ namespace NukeOps.NX
                     lose.Invoke(ir, null);
                     source.SetValue(ir, null);
                     tracks[i] = default;
+                    Broken.Add(m.GetInstanceID());
                     Plugin.Log.LogInfo($"DIRCM BREAK head={i} missile={m.GetInstanceID()}");
                 }
             }
@@ -122,6 +140,7 @@ namespace NukeOps.NX
                 Plugin.Log.LogWarning("DIRCM disabled: " + ex);
             }
             for (int i=0; i<heads.Length; ++i) if ((active & (1<<i)) == 0) tracks[i] = default;
+            Firing = active != 0;
             return active;
         }
     }

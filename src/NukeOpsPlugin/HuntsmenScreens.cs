@@ -1180,9 +1180,27 @@ namespace NukeOps.NX
             SetCheek("chk.engr", "ENG R", engines.Count > 1 && engFailed[1] ? 2 : engines.Count > 1 && engDamaged[1] ? 1 : 0);
             SetCheek("chk.fuel", "FUEL", fuelState == "fail" ? 2 : fuelState == "caution" ? 1 : 0);
             HadesDefence.ByAircraft.TryGetValue(ac, out var hdd);
-            SetCheek("chk.hades", "HADES", hdd != null ? (hdd.Engaging ? 1 : 3) : 0);
+            SetCheek("chk.hades", "HADES", HadesLight(hdd));
             SetCheek("chk.bays", "BAYS", bayInh ? 1 : anyOpen ? 3 : 0);
             SetCheek("chk.gear", "GEAR", gs == LandingGear.GearState.LockedRetracted ? 0 : (gs == LandingGear.GearState.LockedExtended ? 3 : 1));
+        }
+
+        // Dark: it would not fire by itself (off, gear down, or the pilot has it). Green: ready. Amber: firing, or on but not able
+        // now (charging, or the airframe is in the way). Red: missiles it cannot get to in time.
+        int HadesLight(HadesDefenceDriver laser)
+        {
+            if (laser == null) return 0;
+#if NXF_ARGUS
+            if (!laser.ReadTelemetry(out _, out bool charged)) return 0;
+            if (argus != null && argus.Owns(ac))
+            {
+                if (argus.Talos.Hades == TalosHadesStatus.Saturated) return 2;
+                if (argus.Talos.Hades == TalosHadesStatus.Masked) return 1;
+            }
+            return laser.Engaging || !charged ? 1 : 3;
+#else
+            return laser.Engaging ? 1 : HadesDefence.On ? 3 : 0;
+#endif
         }
 
         void SetCheek(string id, string label, int state)

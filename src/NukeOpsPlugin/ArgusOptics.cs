@@ -230,14 +230,6 @@ namespace NukeOps.NX
             }
         }
         internal bool LocalPanel => bus != null && bus.Owns(ac) && !pressed && !layoutPressed;
-        internal string NextLayout => "NEXT " + (PilotLayout)(((int)bus.Layout+1)%4);
-        internal string ChangeLayout(bool manual)
-        {
-            bus.LayoutSelected = manual;
-            bus.Layout = manual ? (PilotLayout)(((int)bus.Layout+1)%4) : PilotLayout.NAV;
-            refresh = 0;
-            return manual ? "LAYOUT " + bus.Layout : "AUTO LAYOUT";
-        }
 
         bool neutral;
         internal bool MenuEditing { get; private set; }

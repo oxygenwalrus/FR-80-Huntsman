@@ -45,7 +45,7 @@ namespace NukeOps.NX
 
         ArgusWheelRules.Contacts filter;
         static readonly string[] courses = MakeCourses("RTB "), notches = MakeCourses("NOTCH "), engaging = MakeSeconds(ArgusRules.HadesEngaging + "  ");
-        static readonly string[] rollsLeft = MakeDegrees("ROLL L  "), rollsRight = MakeDegrees("ROLL R  ");
+        static readonly string[] rollsLeft = MakeDegrees("ROLL LEFT  "), rollsRight = MakeDegrees("ROLL RIGHT  ");
         float gateWidth;          // the last roll window shown, signed; the green gate keeps it
         RectTransform root, defenceGroup;
         Cue defensive, noteCue, notchCue, trackCue, rollCue;
@@ -212,6 +212,9 @@ namespace NukeOps.NX
             pullCue = new Cue(defenceGroup, font, size, 8);
             for (int i = 0; i < salvoClocks.Length; i++) salvoClocks[i] = new Cue(root, font, size, 22);
             echoCue = new Cue(root, font, size, 0);
+            statusCue = new Cue(root, font, Mathf.RoundToInt(size * .85f), 0);
+            statusCue.Label.richText = true;             // each system in its own colour
+            statusLine = null;                           // the theme's colours may have changed
             missileCue = new Cue(root, font, size, 22);      // clock 12, Hades mark 7
             crankCue = new Cue(root, font, size, 3);
             shootCue = new Cue(root, font, size, 10);
@@ -294,7 +297,7 @@ namespace NukeOps.NX
                 var bus = TalosBus.Local;
                 var combat = SceneSingleton<CombatHUD>.i;
                 if (bus == null || combat == null || !combat.isActiveAndEnabled || !bus.Owns(combat.aircraft)
-                    || !TalosBus.Overlay.Value || !TalosBus.VisorAllowed())
+                    || !TalosBus.VisorOn || !TalosBus.VisorAllowed())
                 {
                     if (root != null && root.gameObject.activeSelf) root.gameObject.SetActive(false);
                     HideGameNotch(null, false);
@@ -378,6 +381,7 @@ namespace NukeOps.NX
                 gateShown = notch;
             }
             HideGameNotch(combat, gateShown);
+            statusShown = ArgusOptions.MissileCues && (bus.ShowDefences || ArgusWheel.Expanded);
             DrawAssist(camera, combat.aircraft, urgent, defence);
             // An explicit lock is pilot-requested information even in adaptive mode.
             // The shot back at whoever fired shows even with the shoot cue off and in the middle of a missile fight.
@@ -421,7 +425,7 @@ namespace NukeOps.NX
             {
                 bool onScreen = Project(camera, emitter.Position, out var p);
                 // The counter-fire store only beside an on-screen emitter (the strip ticker carries it otherwise).
-                DrawThreat(cues[used++], emitter, p, onScreen, true, onScreen ? bus.CounterFireWeapon(emitter) : null, talos.Hades);
+                DrawThreat(cues[used++], emitter, p, onScreen, "RADAR", onScreen ? bus.CounterFireWeapon(emitter) : null, talos.Hades);
                 slots--;
             }
             int scanned = 0;
@@ -433,8 +437,10 @@ namespace NukeOps.NX
             if (ArgusOptions.Compact || defend || !ArgusOptions.Ordnance) crankCue.Hide();
             if (!ArgusOptions.Ordnance) ordnanceLine = false;
             // BINGO and damage text always show; the weapon cue never costs them their place.
+            bool lineTaken = ordnanceLine && crankCue.Node.gameObject.activeSelf;
             if (!defend && (state.RtbActive || state.DamageText != null) && (!ArgusOptions.Compact || state.HasDestination))
             {
+                lineTaken |= !state.HasDestination;
                 DrawUtility(cues[used++], state, camera);
                 slots--;
             }
@@ -444,7 +450,9 @@ namespace NukeOps.NX
                 cue.Begin(TextAt(cue, SecondLineY), ArgusStyle.Caution, "BAYS OPEN");
                 cue.End();
                 slots--;
+                lineTaken = true;
             }
+            DrawDefenceLine(bus, lineTaken);
             if (markers) DrawEdgeThreats(bus, combat, camera, ref slots, ref scanned, edgeThreats, 2, defend);
             if (markers && !ArgusOptions.Compact && state.Mode == ArgusMode.Full && phase == VisorPhase.Cruise)
                 DrawGhosts(bus, camera, ref slots);
@@ -464,7 +472,7 @@ namespace NukeOps.NX
             ShotTrade trade;
             if (talos.Defeated > 0)
             {
-                text = talos.Defeated > 1 ? "MISSILES DEFEATED" : "MISSILE DEFEATED";
+                text = TalosBus.Local?.DefeatText;       // and what did it
                 color = ArgusStyle.Normal;
             }
             else if (TalosBus.Local != null && (trade = TalosBus.Local.Trade(talos, out int held)) != ShotTrade.None)
@@ -492,6 +500,7 @@ namespace NukeOps.NX
             at.y += 40f;
             noteCue.Begin(at, color, text);
             noteCue.End();
+            if (TalosBus.Local != null) TalosBus.Local.NoteUntil = Time.unscaledTime + 0.2f;
         }
 
         int tradeKey = -1;
@@ -575,9 +584,10 @@ namespace NukeOps.NX
                     float angle = ArgusRules.RelativeHeading(threat.Bearing, TalosBus.Heading(camera.transform.forward)) * Mathf.Deg2Rad;
                     p = new Vector2(Mathf.Sign(angle) * half.x * EdgeX, Mathf.Cos(angle) * half.y * 0.35f);
                 }
-                // A missile's detail line is the decoy that would work now (FLARE / CHAFF / BREAK).
-                string word = ArgusOptions.MissileCues && threat.Unit is Missile missile && missile != null ? CueWord(MissileCue(missile, threat.TimeToGo)) : null;
-                DrawThreat(cues[used++], threat, p, false, false, word, talos.Hades);
+                // The same words as on screen (DrawMissileClock), so the chevron and the missile never disagree.
+                string detail = null, kind = ArgusOptions.MissileCues && threat.Unit is Missile missile && missile != null
+                    ? MissileWords(bus, missile, threat.TimeToGo, out detail) : null;
+                DrawThreat(cues[used++], threat, p, false, kind, detail, talos.Hades);
                 slots--;
                 edgeThreats++;
             }
@@ -638,12 +648,12 @@ namespace NukeOps.NX
             }
         }
 
-        static void DrawThreat(Cue cue, TalosThreat threat, Vector2 p, bool onScreen, bool isolated, string weapon, TalosHadesStatus hades)
+        // kind: what to call it, or null for its class. detail: the line under it (a store, or a second thing to do).
+        static void DrawThreat(Cue cue, TalosThreat threat, Vector2 p, bool onScreen, string kind, string detail, TalosHadesStatus hades)
         {
             var color = threat.Stage >= ThreatStage.Guide ? ArgusStyle.Alert : ArgusStyle.Caution;
-            string kind = isolated ? "EMITTER" : threat.IsMissile ? (ArgusOptions.MissileCues ? LadderWord(TalosBus.Local, threat.Unit as Missile, "MSL") : "MSL") :
-                threat.Unit is Aircraft ? "FTR" : threat.Unit is Ship ? "SHIP" : "SAM";
-            cue.Begin(p, color, kind, weapon, threat.Positioned ? ArgusStyle.Distance(threat.Distance) : null);
+            kind ??= threat.IsMissile ? DefenceWords.Missile : threat.Unit is Aircraft ? "FTR" : threat.Unit is Ship ? "SHIP" : "SAM";
+            cue.Begin(p, color, kind, detail, threat.Positioned ? ArgusStyle.Distance(threat.Distance) : null);
             if (onScreen)
             {
                 for (int x = -1; x <= 1; x += 2)
@@ -682,7 +692,7 @@ namespace NukeOps.NX
 
         void DrawDefence(TalosState state, Camera camera, Aircraft aircraft, bool unmasked, bool notch, bool guide, bool roll)
         {
-            // One centred line under the rule ("HADES ENGAGING  2.4s" is made once per tenth of a second, at load).
+            // One centred line under the rule ("LASER FIRING  2.4s" is made once per tenth of a second, at load).
             string text = PillText(state.Hades, state.UnmaskRoll, state.HadesReach);
             Color color = ArgusStyle.Caution;
             bool quiet = state.Hades == TalosHadesStatus.Ready || state.Hades == TalosHadesStatus.LowCap;
@@ -691,8 +701,6 @@ namespace NukeOps.NX
             switch (state.Hades)
             {
                 case TalosHadesStatus.Saturated:
-                    // When the boresight BREAK cue is already active, avoid duplicating BREAK at the bottom pill.
-                    if (topGuide == ArgusGuides.GuideKind.Break) text = "HADES SATURATED";
                     color = ArgusStyle.Alert;
                     color.a = 0.65f + 0.35f * (0.5f + 0.5f * Mathf.Cos(Time.time * 2f * Mathf.PI * 1.5f));   // gentle 1.5 Hz pulse, no hard strobe
                     break;
@@ -802,7 +810,7 @@ namespace NukeOps.NX
                 string course = heading.ToString("000");
                 moveText = state.Move == DefenceMove.Mask ? "HIDE " + course + "  " + seconds + "s"
                     : state.Move == DefenceMove.Early ? "TURN AWAY " + course + " + LOW"
-                    : holding ? "OUTRUNNING IT " + seconds + "s - HOLD"
+                    : holding ? "OUTRUNNING IT - KEEP GOING " + seconds + "s"
                     : run ? (wait > 0 ? "TURN AWAY IN " + wait + "s: " : "TURN AWAY ") + course
                         + (state.RunAnswer == RunRules.Answer.Dive ? " + DIVE" : "") + (wait > 0 ? "" : "  OUTRUN " + seconds + "s")
                     : "BEAM " + course + (state.Hot ? " + IDLE" : "");
@@ -824,7 +832,7 @@ namespace NukeOps.NX
 
         string NotchLabel(in RadarPicture radar, int heading)
         {
-            if (radar.Advice == NotchAdvice.Hidden) return "UNSEEN - HOLD";
+            if (radar.Advice == NotchAdvice.Hidden) return "UNSEEN - KEEP GOING";
             if (radar.Advice == NotchAdvice.Jam) return "JAM NOW";
             int kind = radar.Advice == NotchAdvice.TurnJam ? 1 : radar.Advice == NotchAdvice.Low ? 2
                 : radar.Advice == NotchAdvice.Exposed ? (radar.Jammer ? 3 : 4) : 0;
@@ -897,7 +905,7 @@ namespace NukeOps.NX
             var faint = Color.white;
             faint.a = 0.3f;
             int degrees = Mathf.Clamp(Mathf.RoundToInt(Mathf.Abs(near)), 0, 180);
-            var text = good ? "HADES SEES IT" : (near < 0f ? rollsLeft : rollsRight)[degrees];
+            var text = good ? "LASER SEES IT" : (near < 0f ? rollsLeft : rollsRight)[degrees];
             rollCue.Begin(new Vector2(0f, GateTextY - rollCue.LabelY), color, text);
             var o = new Vector2(0f, rollCue.LabelY - GateTextY);                       // the scale's centre, from the cue's node
             Vector2 At(float a, float r) => o + GatePoint(a, r);

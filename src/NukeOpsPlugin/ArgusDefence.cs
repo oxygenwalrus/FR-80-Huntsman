@@ -10,9 +10,13 @@ namespace NukeOps.NX
     {
         readonly DefenceRules.Defeats defeats = new DefenceRules.Defeats();
         Aircraft defeatsOwner;
-        float defeatedUntil, nextMask, nextRing, maskHeading, maskSeconds = float.PositiveInfinity, ringKm;
-        int defeatedCount;
+        float nextMask, nextRing, maskHeading, maskSeconds = float.PositiveInfinity, ringKm;
         Missile maskFor;
+        readonly DefeatCauses causes = new DefeatCauses();
+        readonly System.Collections.Generic.Dictionary<int, Missile> inboundById = new System.Collections.Generic.Dictionary<int, Missile>();
+        readonly System.Collections.Generic.List<int> beatenIds = new System.Collections.Generic.List<int>();
+        DefeatNote defeatNote;
+        internal string DefeatText => defeatNote.Text(Time.time);
 
         readonly HuntsmanDircm dircm = new HuntsmanDircm();
         readonly Ladder ladder = new Ladder();
@@ -21,7 +25,7 @@ namespace NukeOps.NX
         readonly Call[] ladderCalls = new Call[Ladder.Max];
         internal int LadderCount { get; private set; }
         internal Missile LadderMissile(int index) => inboundSorted[index];
-        internal bool LadderCaptured(int index) => incomingSorted[index].Captured;
+        internal ref readonly Incoming LadderIncoming(int index) => ref incomingSorted[index];
         internal Call LadderCall(int index) => ladderCalls[index];
         internal Missile LadderBreak { get; private set; }
         internal float RunClearance { get; private set; }
@@ -96,12 +100,14 @@ namespace NukeOps.NX
             {
                 defeatsOwner = aircraft;
                 defeats.Clear();
+                causes.Clear();
+                inboundById.Clear();
+                defeatNote.Clear();
                 ladder.Clear();
                 towSpent = false;
                 towQuietUntil = 0;
                 advisedFor = null;
                 advisedMove = DefenceMove.None;
-                defeatedUntil = 0f;
                 maskFor = null;
                 chargeSeen = -1f;
                 chargeRate = DefaultChargeRate;
@@ -131,6 +137,7 @@ namespace NukeOps.NX
                 var delta = missile.GlobalPosition().AsVector3() - origin;
                 float distance = delta.magnitude;
                 if (distance <= 0f) continue;
+                inboundById[missile.GetInstanceID()] = missile;
                 float time = TalosRules.TimeToGo(distance, -Vector3.Dot(delta, missile.transform.forward * missile.speed - velocity) / distance);
                 if (float.IsInfinity(time))                      // no longer closing: beaten, unless it is still getting going
                 {
@@ -175,6 +182,7 @@ namespace NukeOps.NX
                 kit.EchoCharges = echo.Remaining;
             }
 #endif
+            var button = LadderCount > 0 ? ArgusAutoCm.Pressed(aircraft) : Decoy.None;
             for (int i=0; i<LadderCount; i++)
             {
                 var m = inboundSorted[i];
@@ -196,6 +204,10 @@ namespace NukeOps.NX
                 t.LaserBlocked = !t.LaserHas && !(laser && driver.ReadArc(mount, m, out t.LaserIn));
                 if (!t.LaserBlocked) kit.Laser = true;
 #endif
+                if (t.Captured) defeats.Held(t.Id, t.TimeToGo);
+                bool heat = t.Seeker == "IR";
+                causes.Look(t.Id, now, t.LaserHas, t.Captured, heat && dircm.Sees(m),
+                    button == Decoy.Flare ? (heat ? button : Decoy.None) : heat ? Decoy.None : button);     // flares do nothing to radar, jamming nothing to heat
             }
 #if NXF_ECHO
             // A manual cut suppresses the spare until this radar salvo has cleared.
@@ -214,7 +226,9 @@ namespace NukeOps.NX
                 if (c.Effect != Effect.Beaten && (c.Plan == LaserPlan.Burning || c.Plan == LaserPlan.Next || c.Plan == LaserPlan.Queued))
                     next.HadesHasIt = true;
             }
+            dircm.Broken.Clear();
             dircm.Fire(now, inboundSorted, ladderCalls, LadderCount);
+            foreach (int id in dircm.Broken) causes.Dircm(id, now);
             ladderAt = now;
 #if NXF_ECHO
             if ((requested & Act.Echo) != 0 && echo != null && !towSpent && echo.AutoReady)
@@ -253,13 +267,17 @@ namespace NukeOps.NX
                 next.HadesHasIt = false;
                 worst = null;
             }
-            int beaten = defeats.End();
-            if (beaten > 0)
+            defeats.End(beatenIds);
+            foreach (int id in beatenIds)
             {
-                defeatedCount = now < defeatedUntil ? defeatedCount + beaten : beaten;
-                defeatedUntil = now + 2.5f;
+                // Gone or blown up (shot down, or its own warhead at the decoy), rather than flying on without us.
+                bool destroyed = !inboundById.TryGetValue(id, out var gone) || gone == null || gone.disabled;
+                var by = causes.Judge(id, now, destroyed, out var running);
+                defeatNote.Add(by, running, now);
+                Plugin.Log.LogInfo($"ARGUS defence: #{id} {DefenceWords.Defeated(1, by, running)} ({(destroyed ? "destroyed" : "lost us, flew on")})");
             }
-            next.Defeated = now < defeatedUntil ? defeatedCount : 0;
+            if (LadderCount == 0 && defeats.Count == 0) { inboundById.Clear(); causes.Clear(); }
+            next.Defeated = defeatNote.Count(now);
 
             if (shooterFor != null)
             {
