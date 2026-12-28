@@ -20,7 +20,7 @@ namespace NukeOps.NX
         static ConfigEntry<bool> telemetry, landingZone, gpu;
         static ConfigEntry<float> resolution;
         static ConfigEntry<float> transition, feather, outlines;
-        static ConfigEntry<bool> unitSilhouettes;
+        static ConfigEntry<bool> unitSilhouettes, thermalUnits;
         static ConfigEntry<float> outlineWidth, flirHot, nightGrain;
         internal static void Configure(ConfigFile config)
         {
@@ -34,7 +34,8 @@ namespace NukeOps.NX
             tint = config.Bind(Section,"Night grade",1f,new ConfigDescription("White monochrome night vision. Use 1 for full desaturation.",new AcceptableValueRange<float>(0,1)));
             contour = config.Bind(Section,"Contour strength",.28f,new ConfigDescription("Terrain, coast and flight-level line intensity. Zero for clear aperture.",new AcceptableValueRange<float>(0,1)));
             lattice = config.Bind(Section,"Night terrain grid",.06f,new ConfigDescription("Fine white surface grid near the aircraft. Zero hides it.",new AcceptableValueRange<float>(0,1)));
-            unitSilhouettes = Modes.Shared(config.Bind(Section,"Unit silhouettes",false,"Highlight tracked units, buildings, TALOS isolated emitters, HADES targets and locks in 3D. When you host and share your settings, off also stops the thermal modes marking tracked units, for you and your players."), "outline");
+            unitSilhouettes = Modes.Shared(config.Bind(Section,"Unit silhouettes",false,"Highlight tracked units, buildings, TALOS isolated emitters, HADES targets and locks in 3D."), "outline");
+            thermalUnits = Modes.Shared(config.Bind(Section,"Thermal unit marking",true,"The thermal colours show tracked units as heat sources, also with Unit silhouettes off. Off: they mark only what Unit silhouettes already shows."), "thermal");
             outlineWidth = config.Bind(Section,"Outline width",1.25f,new ConfigDescription("Silhouette and contour edge width in pixels.",new AcceptableValueRange<float>(.6f,3f)));
             flirHot = config.Bind(Section,"Night FLIR hot units",.38f,new ConfigDescription("White-hot thermal interior boost on tracked units in Night DAS.",new AcceptableValueRange<float>(0,1)));
             nightGrain = config.Bind(Section,"Night grain",.06f,new ConfigDescription("Subtle night-vision sensor grain in Night DAS. Zero disables it.",new AcceptableValueRange<float>(0,.5f)));
@@ -512,7 +513,7 @@ namespace NukeOps.NX
                     gpu.Value ? Mathf.Clamp01(opening*revealScale*(1-opacity.Value)) : 0,qualityScale,darkness,grid,damage,landing,
                     feather.Value,outlines.Value,
                     silOn,threatsOnly,outlineWidth.Value,flirHot.Value,nightGrain.Value,defending,shader ? sweep : 0,MfdVisibility,shader ? PaletteMode : 0,Clarity,IsSphere,
-                    shader ? tint.Value : 0,!Modes.Denied(unitSilhouettes));
+                    shader ? tint.Value : 0,Modes.Read(thermalUnits));
                 // The shader brightens the night inside its window. The whole-view grade does it in Sphere, and whenever the shader is not there.
                 bool wholeView = IsSphere || !shader || !das.Available;
                 aperture.Update(effectiveOpening,opacity.Value,wholeView ? darkness*tint.Value*ArgusDasRules.Signal(damage) : 0f);

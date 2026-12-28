@@ -443,8 +443,10 @@ namespace NukeOps.NX
                         int subs=waterMesh.subMeshCount;
                         for (int s=0;s<subs;s++) cmd.DrawMesh(waterMesh,waterMatrix,sea,s,0);
                     }
-                    if (unitSilhouettes || (needThermal && thermalUnits))
-                        targets.DrawUnits(cmd,eye,ownAircraft,threatOnly && !needThermal,unitBack,unitOff);
+                    // Marking units in the thermal colours is a switch of its own. Off, they add nothing to what the silhouettes show.
+                    bool hot=needThermal && thermalUnits;
+                    if (unitSilhouettes || hot)
+                        targets.DrawUnits(cmd,eye,ownAircraft,threatOnly && !hot,unitBack,unitOff);
                     Parameters(eye,false);
                     composite.SetTexture("_Relief",relief);
                     if (snapshot==Time.frameCount && outside!=null)

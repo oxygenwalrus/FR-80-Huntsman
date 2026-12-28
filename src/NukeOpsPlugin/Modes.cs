@@ -45,11 +45,6 @@ namespace NukeOps.NX
             return ModeRules.Effective(entry.Value, Vanilla, theirs);
         }
 
-        // The host's choice rules this aid out, whatever other setting would bring it back.
-        internal static bool Denied(ConfigEntry<bool> entry)
-            => ModeRules.Denied(entry.Value, ids.TryGetValue(entry, out var id) && host.TryGetValue(id, out var v) ? v : (bool?)null, hosting,
-                share != null && share.Value);
-
         // Joined to somebody else's game (any kind of server).
         static bool Joined => GameManager.gameState == GameState.Multiplayer && !(NetworkManagerNuclearOption.i != null && NetworkManagerNuclearOption.i.Server.Active);
 
