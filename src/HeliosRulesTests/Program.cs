@@ -40,6 +40,12 @@ Check("retask, nothing reachable", "-1", HeliosRules.Retask(new List<HeliosTarge
 Check("retask prefers an uncovered target", "1", HeliosRules.Retask(new[] { T(1, S, 100, 0, 1), T(-1, G) }).ToString());
 Check("retask prefers a lock", "1", HeliosRules.Retask(new[] { T(-1, AD), T(1, G) }).ToString());
 Check("retask doubles up when all are covered", "1", HeliosRules.Retask(new[] { T(1, G, 10, 0, 1), T(-1, S, 10, 0, 1) }).ToString());
+HeliosTarget Old(HeliosTarget t) { t.remembered = true; return t; }
+Check("remembered site is covered", "6:3,3", Share(T(0, G), Old(T(-1, AD))));
+Check("spares prefer the target in sight", "6:2,3,1", Share(T(0, G), T(-1, AD), Old(T(-1, AD))));
+Check("still, seen a minute ago", "True", HeliosRules.StillThere(60, true).ToString());
+Check("still, seen too long ago", "False", HeliosRules.StillThere(121, true).ToString());
+Check("was moving when last seen", "False", HeliosRules.StillThere(5, false).ToString());
 Check("reach: 1 km off with 5 km to run", "True", HeliosRules.CanReach(5000, 900, 2250).ToString());
 Check("reach: 3 km off with 5 km to run", "False", HeliosRules.CanReach(5000, 3000, 2250).ToString());
 Check("reach: behind", "False", HeliosRules.CanReach(-10, 0, 2250).ToString());

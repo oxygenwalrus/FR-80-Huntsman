@@ -31,7 +31,7 @@ These are part of the one DLL and appear in the loadout menu; no second mod is n
 | Maul-P | 950 kg bunker buster |
 | Sea Wraith | stealth anti-ship and land-attack cruise missile, 150 km |
 | M92 Kestrel | whole-bay pod with 92 Dart II rounds (aircraft, incoming missiles, light vehicles); flares can decoy them |
-| Helios, Helios-M, Helios-N | two-stage missile; six datalink re-entry vehicles (your locks first, then what your side is tracking, spares on the toughest); nuclear variant |
+| Helios, Helios-M, Helios-N | two-stage missile; six datalink re-entry vehicles (your locks first, then what your side is tracking or saw standing still in the last two minutes, spares on the toughest); nuclear variant |
 | Stealth Jammer Pod | low-observable jammer for the wing pylons |
 | Hades / Medusa | belly lasers, continuous or pulse fire |
 

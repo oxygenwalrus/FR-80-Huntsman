@@ -12,16 +12,19 @@ namespace NukeOps.NX
         public float value;         // UnitDefinition.value
         public float distance;      // from the missile's aim point, metres
         public int inbound;         // live re-entry vehicles of our side already on it
+        public bool remembered;     // out of sight: only its last known position is left
     }
 
     // Helios-M: which re-entry vehicle (RV) takes which target. Pure, no Unity types: src/HeliosRulesTests compiles this file alone.
-    // The caller passes only what the faction knows: the pilot's locks, and hostile units tracked now.
+    // The caller passes only what the faction knows: the pilot's locks, hostile units tracked now, and those last seen lately, standing still.
     public static class HeliosRules
     {
         public const int RvCount = 6;
         public const float Footprint = 6500f;       // targets this far from the aim point are shared out
         public const float GroupRadius = 6000f;     // locks this close to a missile's own lock ride on that missile (inside Footprint: targets move)
         public const float RetaskRadius = 5000f;
+        public const float RememberSeconds = 120f;  // an unlocked target that stood still when last seen may be picked this long after
+        public const float StillSpeed = 1f;         // m/s
         public const float DivertG = 48f;
         const float ReachMargin = 0.85f;            // drag and the turn-in cost some of the ideal divert
 
@@ -32,7 +35,8 @@ namespace NukeOps.NX
 
         // How many RVs a target deserves, relative to the others: ships and air defences shoot back.
         static float Weight(in HeliosTarget t) =>
-            (t.kind == HeliosKind.Ship ? 3f : t.kind == HeliosKind.AirDefence ? 2f : 1f) * (1f + Math.Min(Math.Max(t.value, 0f), 200f) / 400f);
+            (t.kind == HeliosKind.Ship ? 3f : t.kind == HeliosKind.AirDefence ? 2f : 1f) * (1f + Math.Min(Math.Max(t.value, 0f), 200f) / 400f)
+            * (t.remembered ? 0.5f : 1f);     // it may have left: spares rather go where the target is seen
 
         static int Rank(in HeliosTarget t) => t.lockRank < 0 ? int.MaxValue : t.lockRank;
 
@@ -78,6 +82,8 @@ namespace NukeOps.NX
             }
             return result;
         }
+
+        public static bool StillThere(float age, bool still) => still && age >= 0f && age <= RememberSeconds;
 
         /// <summary>Can an RV still turn onto a point `along` metres ahead of it and `lateral` metres off its flight path?</summary>
         public static bool CanReach(float along, float lateral, float speed)

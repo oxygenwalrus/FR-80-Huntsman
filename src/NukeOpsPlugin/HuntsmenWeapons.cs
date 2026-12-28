@@ -117,16 +117,17 @@ namespace NukeOps.NX
         {
             if (u == null || u.disabled || u is Missile || u is Scenery || (hq != null && u.NetworkHQ == hq) || TargetUnits.Contains(u)) return;
             if (!Known(hq, u, out var pos, out var vel, out bool live)) return;
-            if (lockRank < 0 && (!live || u.NetworkHQ == null)) return;         // picked by the missile: hostile and tracked now, never a neutral
+            // picked by the missile: hostile, never a neutral, and tracked now or seen lately standing still
+            if (lockRank < 0 && (u.NetworkHQ == null || (!live && !HeliosWatch.Remembered(hq, u)))) return;
             if (vel.sqrMagnitude > 60f * 60f) return;
             float distance = (pos - around).magnitude;
             if (distance > radius || (reachable != null && !reachable(pos))) return;
             TargetUnits.Add(u);
             TargetBuf.Add(new HeliosTarget { lockRank = lockRank, kind = KindOf(u), value = u.definition != null ? u.definition.value : 0f,
-                distance = distance, inbound = Inbound(hq, u) });
+                distance = distance, inbound = Inbound(hq, u), remembered = !live });
         }
 
-        // Fills TargetBuf / TargetUnits: the missile's own lock, the pilot's other locks, then the hostile units tracked now.
+        // Fills TargetBuf / TargetUnits: the missile's own lock, the pilot's other locks, then the hostile units tracked now or remembered.
         static void GatherTargets(FactionHQ hq, Unit own, List<Unit> locks, GlobalPosition around, float radius, Predicate<GlobalPosition> reachable)
         {
             TargetBuf.Clear();
@@ -916,7 +917,7 @@ namespace NukeOps.NX
                     return;
                 }
 
-                // Only what our side knows (HeliosRules): the pilot's locks, then hostile units tracked now; spare RVs double up on the toughest
+                // Only what our side knows (HeliosRules): the pilot's locks, then hostile units tracked now or remembered; spare RVs double up on the toughest
                 GatherTargets(missile.NetworkHQ, ownLock, locks, lastKnownPos, HeliosRules.Footprint, null);
                 var targets = TargetUnits.ToArray();
                 var share = HeliosRules.Allocate(TargetBuf, HeliosRules.RvCount);
@@ -961,7 +962,7 @@ namespace NukeOps.NX
 
                 var plan = new List<string>();
                 for (int i = 0; i < targets.Length; i++)
-                    if (given[i] > 0) plan.Add($"{targets[i].unitName} x{given[i]}{(TargetBuf[i].lockRank >= 0 ? " (lock)" : "")}");
+                    if (given[i] > 0) plan.Add($"{targets[i].unitName} x{given[i]}{(TargetBuf[i].lockRank >= 0 ? " (lock)" : "")}{(TargetBuf[i].remembered ? " (last known)" : "")}");
                 Plugin.Log.LogInfo($"Helios-M dispensed {spawned}/{share.Length} RVs: {(plan.Count > 0 ? string.Join(", ", plan) : "no known target, spread on the aim point")}");
                 missile.Networkdisabled = true;
                 UnityEngine.Object.Destroy(missile.gameObject, 4f);
