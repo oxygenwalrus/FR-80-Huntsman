@@ -48,15 +48,25 @@ namespace NukeOps.NX
         static readonly FieldInfo F_OptKnownPos = AccessTools.Field(typeof(OpticalSeeker), "knownPos");
         static readonly FieldInfo F_OptKnownVel = AccessTools.Field(typeof(OpticalSeeker), "knownVel");
         static readonly FieldInfo F_OptLoftAmount = AccessTools.Field(typeof(OpticalSeeker), "loftAmount");
-        static readonly FieldInfo F_HqTrackingDb = AccessTools.Field(typeof(FactionHQ), "trackingDatabase");
 
-        static bool IsOnDatalink(FactionHQ hq, Unit u)
+        // Helios and Helios-N, unchanged: in the faction's database at all (they have their own seeker inside 25 km)
+        static bool Tracked(FactionHQ hq, Unit u) => hq != null && (hq.IsTargetBeingTracked(u) || hq.trackingDatabase.ContainsKey(u.persistentID));
+
+        // What our side knows of a unit (NOMNOM policy 4, as HuntsmenContacts): live while it is observed, then its last known position, standing still.
+        static bool Known(FactionHQ hq, Unit u, out GlobalPosition pos, out Vector3 vel, out bool live)
         {
-            if (hq == null || u == null || u.disabled) return false;
-            if (hq.IsTargetBeingTracked(u)) return true;
-            if (F_HqTrackingDb != null && F_HqTrackingDb.GetValue(hq) is IDictionary db)
-                return db.Contains(u.persistentID);
-            return false;
+            pos = default; vel = Vector3.zero; live = false;
+            if (u == null) return false;
+            if (hq != null && u.NetworkHQ != hq)
+            {
+                if (!hq.trackingDatabase.TryGetValue(u.persistentID, out var track) || track == null) return false;
+                live = track.Observed();
+                if (!live) { pos = track.GetPosition(); return true; }
+            }
+            live = true;
+            pos = u.GlobalPosition();
+            if (u.rb != null) vel = u.rb.velocity;
+            return true;
         }
 
         static readonly FieldInfo F_CmKnownPos = AccessTools.Field(typeof(OpticalSeekerCruiseMissile), "knownPos");
@@ -66,17 +76,95 @@ namespace NukeOps.NX
         static FieldInfo F_MotorFuelMass;
         static FieldInfo F_MotorDelayTimer;
 
-        // Global short-lived claim table so neither Darts from one Hive nor multi-Hive salvos double-target the same unit
-        static readonly Dictionary<PersistentID, float> ClaimedTargets = new Dictionary<PersistentID, float>();
-        static readonly List<Unit> UnitBuf = new List<Unit>(128);
+        // =========================================================================
+        // HELIOS-M TARGETS: what the faction knows, for HeliosRules to share out
+        // =========================================================================
+        static readonly List<HeliosRvController> LiveRvs = new List<HeliosRvController>();
+        static readonly List<HeliosTarget> TargetBuf = new List<HeliosTarget>(64);
+        static readonly List<Unit> TargetUnits = new List<Unit>(64);
+        static Aircraft salvoAircraft;
+        static List<Unit> salvoLocks;
+        static float salvoTime;
 
-        static void PruneClaims(float now)
+        // Counted from the RVs in flight, so one that is shot down, or retasked, frees its target at once.
+        static int Inbound(FactionHQ hq, Unit u)
         {
-            if (ClaimedTargets.Count == 0) return;
-            var expired = new List<PersistentID>();
-            foreach (var kv in ClaimedTargets)
-                if (kv.Value <= now) expired.Add(kv.Key);
-            for (int i = 0; i < expired.Count; i++) ClaimedTargets.Remove(expired[i]);
+            int n = 0;
+            for (int i = LiveRvs.Count - 1; i >= 0; i--)
+            {
+                var rv = LiveRvs[i];
+                if (rv == null || rv.Dead) LiveRvs.RemoveAt(i);
+                else if (rv.Target == u && rv.Side == hq) n++;
+            }
+            return n;
+        }
+
+        static HeliosKind KindOf(Unit u)
+        {
+            if (u is Ship) return HeliosKind.Ship;
+            if (u is Aircraft) return HeliosKind.Ground;        // a parked one
+            if (u.definition != null && u.definition.typeIdentity.radar > 0) return HeliosKind.AirDefence;
+            var stations = u.weaponStations;
+            for (int i = 0; stations != null && i < stations.Count; i++)
+            {
+                var info = stations[i]?.WeaponInfo;
+                if (info != null && info.effectiveness.antiAir > 0.2f) return HeliosKind.AirDefence;
+            }
+            return HeliosKind.Ground;
+        }
+
+        static void AddTarget(FactionHQ hq, Unit u, int lockRank, GlobalPosition around, float radius, Predicate<GlobalPosition> reachable)
+        {
+            if (u == null || u.disabled || u is Missile || u is Scenery || (hq != null && u.NetworkHQ == hq) || TargetUnits.Contains(u)) return;
+            if (!Known(hq, u, out var pos, out var vel, out bool live)) return;
+            if (lockRank < 0 && (!live || u.NetworkHQ == null)) return;         // picked by the missile: hostile and tracked now, never a neutral
+            if (vel.sqrMagnitude > 60f * 60f) return;
+            float distance = (pos - around).magnitude;
+            if (distance > radius || (reachable != null && !reachable(pos))) return;
+            TargetUnits.Add(u);
+            TargetBuf.Add(new HeliosTarget { lockRank = lockRank, kind = KindOf(u), value = u.definition != null ? u.definition.value : 0f,
+                distance = distance, inbound = Inbound(hq, u) });
+        }
+
+        // Fills TargetBuf / TargetUnits: the missile's own lock, the pilot's other locks, then the hostile units tracked now.
+        static void GatherTargets(FactionHQ hq, Unit own, List<Unit> locks, GlobalPosition around, float radius, Predicate<GlobalPosition> reachable)
+        {
+            TargetBuf.Clear();
+            TargetUnits.Clear();
+            AddTarget(hq, own, 0, around, radius, reachable);
+            for (int i = 0; locks != null && i < locks.Count; i++) AddTarget(hq, locks[i], i + 1, around, radius, reachable);
+            if (hq == null) return;
+            foreach (var pair in hq.trackingDatabase)
+                if (pair.Value != null && pair.Value.TryGetUnit(out var u)) AddTarget(hq, u, -1, around, radius, reachable);
+        }
+
+        /// <summary>The pilot's trigger with several locks (SalvoLocks): one Helios-M per group of up to six near each other, not one per lock.</summary>
+        internal static List<Unit> HeliosSalvo(Aircraft ac, WeaponInfo info, List<Unit> locks)
+        {
+            if (Broken || info == null || info.weaponPrefab == null || KeyOf(info.weaponPrefab.GetComponent<Missile>()) != KeyHypersonicMirv) return locks;
+            salvoAircraft = ac;
+            salvoLocks = new List<Unit>(locks);
+            salvoTime = Time.time;
+            var units = new List<Unit>();
+            var x = new List<float>();
+            var z = new List<float>();
+            foreach (var u in locks)
+            {
+                if (u == null || u.disabled || !Known(ac.NetworkHQ, u, out var pos, out _, out _)) continue;
+                var at = pos.AsVector3();
+                units.Add(u); x.Add(at.x); z.Add(at.z);
+            }
+            if (units.Count == 0) return locks;
+            return HeliosRules.Missiles(x, z, HeliosRules.RvCount).ConvertAll(i => units[i]);
+        }
+
+        // The locks a Helios-M leaves with: the salvo's own copy where it was fired, else the launcher's list (the game sends it to the server).
+        static List<Unit> LocksAtLaunch(Unit owner, Unit target)
+        {
+            if (!(owner is Aircraft ac)) return null;
+            if (ac == salvoAircraft && salvoLocks != null && Time.time - salvoTime < 15f && salvoLocks.Contains(target)) return new List<Unit>(salvoLocks);
+            var list = ac.weaponManager != null ? ac.weaponManager.GetTargetList() : null;
+            return list != null ? new List<Unit>(list) : null;
         }
 
         internal static string KeyOf(Missile m) => m != null && m.definition != null ? m.definition.jsonKey : null;
@@ -479,21 +567,8 @@ namespace NukeOps.NX
             float maxClimbRad;
             Vector3 smoothedAimDir;
             Transform rearBooster;
-
-            static bool IsAirDefenseUnit(Unit u)
-            {
-                if (u == null) return false;
-                if (u.radar != null) return true;
-                string n = ((u.definition != null ? u.definition.unitName + " " + u.definition.jsonKey : "") + " " + u.name).ToLowerInvariant();
-                return n.Contains("sam") || n.Contains("radar") || n.Contains("aa") || n.Contains("shorad")
-                    || n.Contains("spaag") || n.Contains("stratolance") || n.Contains("boltstrike") || n.Contains("anubis")
-                    || n.Contains("linebreaker") || n.Contains("ciws") || n.Contains("missilelauncher");
-            }
-
-            static bool IsShipUnit(Unit u)
-            {
-                return u != null && u.GetType().Name.IndexOf("Ship", StringComparison.OrdinalIgnoreCase) >= 0;
-            }
+            Unit ownLock;
+            List<Unit> locks;
 
             public void Setup(Missile m, OpticalSeeker s, Unit target, GlobalPosition aim)
             {
@@ -503,6 +578,12 @@ namespace NukeOps.NX
                 isMirv = (key == KeyHypersonicMirv);
                 lastKnownPos = target != null ? target.GlobalPosition() : aim;
                 lastKnownVel = target != null && target.rb != null ? target.rb.velocity : Vector3.zero;
+                if (isMirv)
+                {
+                    ownLock = target;
+                    lastKnownPos = Known(m.NetworkHQ, target, out var kp, out var kv, out _) ? kp : aim;
+                    lastKnownVel = kv;
+                }
                 targetRadius = target != null ? Mathf.Clamp(target.maxRadius, 6f, 45f) : 10f;
                 rearBooster = FindChild(m.transform, key + "_rear") ?? FindChild(m.transform, "HW_hypersonic_2stage_rear");
 
@@ -578,21 +659,22 @@ namespace NukeOps.NX
             void RefreshTarget()
             {
                 if (missile == null || seeker == null) return;
+                // Helios-M has no seeker of its own: it flies on what our side knows, and to the last known position when the track is lost
+                if (isMirv)
+                {
+                    if (ownLock == null) ownLock = F_SeekerTarget?.GetValue(seeker) as Unit;
+                    lastKnownVel = Vector3.zero;
+                    if (ownLock != null && !ownLock.disabled && Known(missile.NetworkHQ, ownLock, out var pos, out var vel, out _))
+                    {
+                        lastKnownPos = pos;
+                        lastKnownVel = vel;
+                    }
+                    return;
+                }
                 Unit tgt = F_SeekerTarget?.GetValue(seeker) as Unit;
                 if (tgt != null && !tgt.disabled)
                 {
-                    bool tracked = IsOnDatalink(missile.NetworkHQ, tgt);
-                    // Helios-M (MIRV) has NO onboard lock-on system: updates strictly via friendly HQ datalink only!
-                    if (isMirv)
-                    {
-                        if (tracked)
-                        {
-                            lastKnownPos = tgt.GlobalPosition();
-                            lastKnownVel = tgt.rb != null ? tgt.rb.velocity : Vector3.zero;
-                            targetRadius = Mathf.Clamp(tgt.maxRadius, 6f, 45f);
-                        }
-                        return;
-                    }
+                    bool tracked = Tracked(missile.NetworkHQ, tgt);
                     if (tracked || missile.NetworkHQ == null || Vector3.Distance(tgt.GlobalPosition() - missile.GlobalPosition(), Vector3.zero) < 25000f)
                     {
                         lastKnownPos = tgt.GlobalPosition();
@@ -601,7 +683,6 @@ namespace NukeOps.NX
                         return;
                     }
                 }
-                if (isMirv) return; // MIRV never falls back to onboard optical seeker
                 if (F_OptKnownPos != null)
                 {
                     var kp = (GlobalPosition)F_OptKnownPos.GetValue(seeker);
@@ -615,6 +696,7 @@ namespace NukeOps.NX
             {
                 if (missile == null || missile.disabled || missile.rb == null) return;
                 RefreshTarget();
+                if (isMirv && locks == null) locks = LocksAtLaunch(missile.owner, ownLock) ?? new List<Unit>();
 
                 // Trigger Stage-1 booster separation cleanly as Stage 1 burns out (0.4 s delay + 13.0 s burn)
                 if (!separated && missile.IsServer && missile.timeSinceSpawn >= 13.45f)
@@ -635,7 +717,8 @@ namespace NukeOps.NX
                     bool emergencyFloor = distToTgt <= 7000f;
                     if (alignedWindow || emergencyFloor)
                     {
-                        DispenseMirvServer();
+                        try { DispenseMirvServer(); }
+                        catch (Exception e) { Plugin.Log.LogError("Helios-M dispense: " + e); }
                         return;
                     }
                 }
@@ -833,50 +916,11 @@ namespace NukeOps.NX
                     return;
                 }
 
-                // Pass 1: Claim datalinked hostile surface units within 6.0 km (AD -> Ground -> Ship).
-                // Pass 2 (overflow): Once all stipulated priority datalinked targets are claimed, remaining RVs can freely
-                // acquire any unclaimed hostile surface unit within 6.5 km (still zero target stacking!).
-                float now = Time.time;
-                PruneClaims(now);
-                var primary = new List<Unit>();
-                var overflow = new List<Unit>();
-                UnitBuf.Clear();
-                BattlefieldGrid.GetUnitsInRangeNonAlloc(lastKnownPos, 6500f, UnitBuf);
-                foreach (var u in UnitBuf)
-                {
-                    if (u == null || u.disabled || u is Missile || u is Scenery) continue;
-                    if (missile.NetworkHQ != null && u.NetworkHQ == missile.NetworkHQ) continue;
-                    if (u.speed > 60f) continue;
-                    if (ClaimedTargets.TryGetValue(u.persistentID, out float exp) && exp > now) continue;
-                    if (missile.NetworkHQ != null && IsOnDatalink(missile.NetworkHQ, u))
-                        primary.Add(u);
-                    else
-                        overflow.Add(u);
-                }
-
-                float ScoreUnit(Unit u)
-                {
-                    bool ship = IsShipUnit(u);
-                    bool ad = !ship && IsAirDefenseUnit(u);
-                    float tier = ad ? 3000f : (!ship ? 2000f : 1000f);
-                    float val = u.definition != null ? u.definition.value * 5f : 0f;
-                    float d = Vector3.Distance(u.GlobalPosition() - lastKnownPos, Vector3.zero);
-                    return tier + val - d * 0.02f;
-                }
-                primary.Sort((a, b) => ScoreUnit(b).CompareTo(ScoreUnit(a)));
-                overflow.Sort((a, b) => ScoreUnit(b).CompareTo(ScoreUnit(a)));
-
-                var candidates = new List<Unit>(primary.Count + overflow.Count);
-                candidates.AddRange(primary);
-                candidates.AddRange(overflow);
-
-                var assigned = new Unit[6];
-                int uniqueCount = Mathf.Min(6, candidates.Count);
-                for (int i = 0; i < uniqueCount; i++)
-                {
-                    assigned[i] = candidates[i];
-                    ClaimedTargets[candidates[i].persistentID] = now + 25f;
-                }
+                // Only what our side knows (HeliosRules): the pilot's locks, then hostile units tracked now; spare RVs double up on the toughest
+                GatherTargets(missile.NetworkHQ, ownLock, locks, lastKnownPos, HeliosRules.Footprint, null);
+                var targets = TargetUnits.ToArray();
+                var share = HeliosRules.Allocate(TargetBuf, HeliosRules.RvCount);
+                var given = new int[targets.Length];
 
                 Unit ownerUnit = missile.owner != null ? missile.owner : (Unit)missile;
                 Vector3 baseVel = missile.rb != null ? missile.rb.velocity : missile.transform.forward * 1800f;
@@ -886,21 +930,23 @@ namespace NukeOps.NX
 
                 int spawned = 0;
                 float busSpd = Mathf.Clamp(baseVel.magnitude, 900f, 2400f);
-                for (int i = 0; i < 6; i++)
+                for (int i = 0; i < share.Length; i++)
                 {
                     float ang = Mathf.Deg2Rad * (i * 60f + 30f);
                     Vector3 radial = (right * Mathf.Sin(ang) + up * Mathf.Cos(ang)).normalized;
                     Vector3 spawnPos = missile.transform.position + fwd * 0.65f + radial * 0.16f;
 
-                    Unit tgt = assigned[i];
-                    GlobalPosition fallbackAim = tgt != null && !tgt.disabled
-                        ? tgt.GlobalPosition()
+                    Unit tgt = share[i] >= 0 ? targets[share[i]] : null;
+                    int before = share[i] >= 0 ? given[share[i]]++ : 0;
+                    GlobalPosition fallbackAim = Known(missile.NetworkHQ, tgt, out var known, out _, out _)
+                        ? known
                         : lastKnownPos + new Vector3(Mathf.Sin(ang) * 140f, 0f, Mathf.Cos(ang) * 140f);
 
                     // Post-Boost Vehicle (PBV) aim-and-kick: orient each RV cleanly toward its assigned datalinked target
                     Vector3 toRvTgt = (fallbackAim - missile.GlobalPosition()).normalized;
                     Vector3 ejectDir = Vector3.Slerp(fwd, toRvTgt, 0.55f).normalized;
-                    Vector3 ejectVel = ejectDir * busSpd + radial * 18f;
+                    // RVs on one target leave at slightly different speeds, so the first burst does not take the next with it
+                    Vector3 ejectVel = ejectDir * (busSpd * (1f - 0.04f * before)) + radial * 18f;
                     Quaternion rvRot = Quaternion.LookRotation(ejectDir, up);
 
                     Missile rv = NetworkSceneSingleton<Spawner>.i.SpawnMissile(rvDef, spawnPos, rvRot, ejectVel, tgt, ownerUnit);
@@ -908,12 +954,15 @@ namespace NukeOps.NX
                     {
                         if (tgt != null && !tgt.disabled) rv.SetTarget(tgt);
                         var rvc = rv.GetComponent<HeliosRvController>() ?? rv.gameObject.AddComponent<HeliosRvController>();
-                        rvc.Assign(rv, tgt, fallbackAim);
+                        rvc.Assign(rv, tgt, fallbackAim, locks);
+                        spawned++;
                     }
-                    spawned++;
                 }
 
-                Plugin.Log.LogInfo($"Helios-M dispensed {spawned}/6 kinetic RVs ({uniqueCount} unique targets claimed: {Mathf.Min(uniqueCount, primary.Count)} datalink priority + {Mathf.Max(0, uniqueCount - primary.Count)} free-acquire overflow)");
+                var plan = new List<string>();
+                for (int i = 0; i < targets.Length; i++)
+                    if (given[i] > 0) plan.Add($"{targets[i].unitName} x{given[i]}{(TargetBuf[i].lockRank >= 0 ? " (lock)" : "")}");
+                Plugin.Log.LogInfo($"Helios-M dispensed {spawned}/{share.Length} RVs: {(plan.Count > 0 ? string.Join(", ", plan) : "no known target, spread on the aim point")}");
                 missile.Networkdisabled = true;
                 UnityEngine.Object.Destroy(missile.gameObject, 4f);
             }
@@ -946,27 +995,29 @@ namespace NukeOps.NX
             float lastDatalinkPoll;
             bool hasCustomAssign;
 
-            static bool IsAd(Unit u)
+            List<Unit> locks;
+
+            internal bool Dead => missile == null || missile.disabled;
+            internal Unit Target => assignedTarget;
+            internal FactionHQ Side => missile.NetworkHQ;
+
+            void OnDestroy() => LiveRvs.Remove(this);
+
+            void Aim(Unit target, GlobalPosition fallback)
             {
-                if (u == null) return false;
-                if (u.radar != null) return true;
-                string n = ((u.definition != null ? u.definition.unitName + " " + u.definition.jsonKey : "") + " " + u.name).ToLowerInvariant();
-                return n.Contains("sam") || n.Contains("radar") || n.Contains("aa") || n.Contains("shorad")
-                    || n.Contains("spaag") || n.Contains("stratolance") || n.Contains("boltstrike") || n.Contains("anubis")
-                    || n.Contains("linebreaker") || n.Contains("ciws") || n.Contains("missilelauncher");
+                assignedTarget = target;
+                if (target != null && !target.disabled) missile.SetTarget(target);
+                lastKnownPos = Known(missile.NetworkHQ, target, out var pos, out var vel, out _) ? pos : fallback;
+                lastKnownVel = vel;
+                targetRadius = target != null ? Mathf.Clamp(target.maxRadius, 6f, 32f) : 8f;
+                if (!LiveRvs.Contains(this)) LiveRvs.Add(this);
             }
 
-            static bool IsShip(Unit u) =>
-                u != null && u.GetType().Name.IndexOf("Ship", StringComparison.OrdinalIgnoreCase) >= 0;
-
-            public void Assign(Missile m, Unit target, GlobalPosition fallbackAim)
+            public void Assign(Missile m, Unit target, GlobalPosition fallbackAim, List<Unit> pilotLocks)
             {
                 missile = m;
-                assignedTarget = target;
-                if (target != null && !target.disabled) m.SetTarget(target);
-                lastKnownPos = target != null ? target.GlobalPosition() : fallbackAim;
-                lastKnownVel = target != null && target.rb != null ? target.rb.velocity : Vector3.zero;
-                targetRadius = target != null ? Mathf.Clamp(target.maxRadius, 6f, 32f) : 8f;
+                locks = pilotLocks;
+                Aim(target, fallbackAim);
                 hasCustomAssign = true;
                 F_GLimit?.SetValue(m, 48f);
                 F_PierceDamage?.SetValue(m, 9500f);
@@ -985,11 +1036,7 @@ namespace NukeOps.NX
                 m.SetTorque(9.0f, 115f);
                 if (!hasCustomAssign)
                 {
-                    assignedTarget = target;
-                    if (target != null && !target.disabled) m.SetTarget(target);
-                    lastKnownPos = target != null ? target.GlobalPosition() : aimpoint;
-                    lastKnownVel = target != null && target.rb != null ? target.rb.velocity : Vector3.zero;
-                    targetRadius = target != null ? Mathf.Clamp(target.maxRadius, 6f, 32f) : 8f;
+                    Aim(target, aimpoint);
                     hasCustomAssign = true;
                 }
             }
@@ -997,42 +1044,27 @@ namespace NukeOps.NX
             void RefreshDatalinkOnly()
             {
                 if (missile == null) return;
-                // If unassigned or target destroyed, claim highest-priority unclaimed datalinked target first,
-                // then freely acquire any unclaimed hostile surface unit within 5 km (never stacking targets!)
-                if ((assignedTarget == null || assignedTarget.disabled) && missile.IsServer && Time.time - lastDatalinkPoll > 0.30f)
+                // Its target is gone, or it never had one: take another that our side knows of and that it can still turn onto
+                if ((assignedTarget == null || assignedTarget.disabled) && missile.IsServer && missile.rb != null && Time.time - lastDatalinkPoll > 0.30f)
                 {
                     lastDatalinkPoll = Time.time;
-                    float now = Time.time;
-                    PruneClaims(now);
-                    UnitBuf.Clear();
-                    BattlefieldGrid.GetUnitsInRangeNonAlloc(lastKnownPos, 5000f, UnitBuf);
-                    Unit best = null;
-                    float bestScore = float.NegativeInfinity;
-                    foreach (var u in UnitBuf)
+                    GlobalPosition from = missile.GlobalPosition();
+                    float speed = missile.rb.velocity.magnitude;
+                    Vector3 dir = missile.rb.velocity / Mathf.Max(speed, 1f);
+                    GatherTargets(missile.NetworkHQ, null, locks, lastKnownPos, HeliosRules.RetaskRadius, at =>
                     {
-                        if (u == null || u.disabled || u is Missile || u is Scenery) continue;
-                        if (missile.NetworkHQ != null && u.NetworkHQ == missile.NetworkHQ) continue;
-                        if (u.speed > 60f) continue;
-                        if (ClaimedTargets.TryGetValue(u.persistentID, out float exp) && exp > now) continue;
-                        bool dl = missile.NetworkHQ != null && IsOnDatalink(missile.NetworkHQ, u);
-                        bool ship = IsShip(u);
-                        bool ad = !ship && IsAd(u);
-                        float tier = (dl ? 10000f : 0f) + (ad ? 3000f : (!ship ? 2000f : 1000f));
-                        float sc = tier + (u.definition != null ? u.definition.value * 5f : 0f)
-                                 - Vector3.Distance(u.GlobalPosition() - lastKnownPos, Vector3.zero) * 0.02f;
-                        if (sc > bestScore) { bestScore = sc; best = u; }
-                    }
-                    if (best != null)
-                    {
-                        assignedTarget = best;
-                        ClaimedTargets[best.persistentID] = now + 20f;
-                        missile.SetTarget(best);
-                    }
+                        Vector3 to = at - from;
+                        float along = Vector3.Dot(to, dir);
+                        return HeliosRules.CanReach(along, (to - along * dir).magnitude, speed);
+                    });
+                    int pick = HeliosRules.Retask(TargetBuf);
+                    if (pick >= 0) Aim(TargetUnits[pick], lastKnownPos);
                 }
+                lastKnownVel = Vector3.zero;
                 if (assignedTarget != null && !assignedTarget.disabled)
                 {
-                    lastKnownPos = assignedTarget.GlobalPosition();
-                    lastKnownVel = assignedTarget.rb != null ? assignedTarget.rb.velocity : Vector3.zero;
+                    if (Known(missile.NetworkHQ, assignedTarget, out var pos, out var vel, out _)) lastKnownPos = pos;
+                    lastKnownVel = vel;
                     targetRadius = Mathf.Clamp(assignedTarget.maxRadius, 6f, 32f);
                 }
             }
@@ -1059,7 +1091,7 @@ namespace NukeOps.NX
                 Vector3 zemPerp = zem - Vector3.Dot(zem, vDir) * vDir;
                 Vector3 aDivert = (5.4f * zemPerp) / Mathf.Max(tGo * tGo, 0.10f) + Vector3.up * 9.81f;
                 aDivert -= Vector3.Dot(aDivert, vDir) * vDir;
-                float maxA = 48f * 9.81f;
+                float maxA = HeliosRules.DivertG * 9.81f;
                 if (aDivert.magnitude > maxA) aDivert = aDivert.normalized * maxA;
                 missile.rb.AddForce(aDivert * missile.rb.mass, ForceMode.Force);
 
