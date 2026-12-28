@@ -19,6 +19,10 @@ namespace NukeOps.NX
         // A switch only the server's game acts on (what a weapon does): joined to a host who shares nothing, the standard is shown, not the joiner's own choice.
         public static bool ServerSide(bool own, bool vanilla, bool? host, bool joined) => Effective(own, vanilla, host ?? (joined ? false : (bool?)null));
 
+        // The host has switched a picture aid off for this game: its value while joined, our own while we host and share. With nobody
+        // sharing (single player, a dedicated server, a host who keeps settings to themselves) nothing is denied.
+        public static bool Denied(bool own, bool? host, bool hosting, bool sharing) => host.HasValue ? !host.Value : hosting && sharing && !own;
+
         public static string Pack(bool allowAutomation, bool share, IEnumerable<KeyValuePair<string, bool>> values)
         {
             var s = new StringBuilder(Version).Append(';').Append(Automation).Append('=').Append(allowAutomation ? '1' : '0');
