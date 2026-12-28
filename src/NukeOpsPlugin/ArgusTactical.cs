@@ -128,7 +128,8 @@ namespace NukeOps.NX
 
         static void ConfigureTactics(ConfigFile config)
         {
-            autoIsolation = Modes.Shared(config.Bind(Section, "Auto Threat Isolation", false, "When an enemy radar tracks you or guides a missile at you, highlight it: its marker stays bright and unrelated markers fade or are hidden."), "isolate");
+            // A new key, so the old default "off" saved under "Auto Threat Isolation" does not carry over.
+            autoIsolation = Modes.Shared(config.Bind(Section, "Automatic radar highlight", true, "When an enemy radar tracks you or guides a missile at you, mark it on the visor. It only marks: nothing else is hidden and your locks are not steered. Highlight radar (the task wheel or its key) does that."), "isolate");
             ReticlePriority = config.Bind(Section, "Reticle Emitter Priority", true, "Favor an isolated emitter in the manual lock reticle.");
             focus = config.Bind(Section, "Threat Isolation Focus Key", KeyCode.None, "Highlight radar on and off: mark the most dangerous enemy radar and quiet the rest of the visor.");
             designate = config.Bind(Section, "WSO Quick-Designate Key", KeyCode.None, "Designate an observed emitter in single player.");
@@ -334,7 +335,7 @@ namespace NukeOps.NX
             AddKnownContacts(ref next, origin);
             var emitter = next.Emitter;
             bool tracked = emitter.Stage >= ThreatStage.Track;
-            if (focusPressed) isolation.Toggle(previous.Isolation, emitter.Unit != null);
+            if (focusPressed) isolation.Toggle(previous.Manual, emitter.Unit != null);     // a radar marked by itself is taken over, not switched off
             // Manual focus stays on the unit the pilot chose while it is alive and tracked; a new emitter does not take it.
             bool pinned = isolation.Manual && previous.Manual && anchor.Unit != null && !anchor.Unit.disabled
                 && Refresh(ref anchor, origin);

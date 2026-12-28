@@ -526,7 +526,7 @@ namespace NukeOps.NX
                 case WheelItem.BestWeapon: return PrimaryLock == null ? "LOCK A TARGET FIRST" : null;
                 case WheelItem.Home: return !homeRequested && !hadNav ? "NO RECOVERY FIELD" : State.RtbActive && !homeRequested ? "ROUTE ALREADY SHOWN" : null;
                 case WheelItem.ClearLocks: return PrimaryLock == null ? "NO LOCKS" : null;
-                case WheelItem.Focus: return !TalosBus.VisorOn ? "VISOR IS HIDDEN" : !Talos.Isolation && Talos.Emitter.Unit == null ? "NO RADAR FOUND" : null;
+                case WheelItem.Focus: return !TalosBus.VisorOn ? "VISOR IS HIDDEN" : !Talos.Manual && Talos.Emitter.Unit == null ? "NO RADAR FOUND" : null;
                 default: return null;
             }
         }
@@ -541,7 +541,7 @@ namespace NukeOps.NX
                 case WheelItem.BestWeapon: return State.RecommendedWeapon;    // it picks for the lock
                 case WheelItem.Home: return homeRequested ? "HIDE ROUTE" : "SHOW ROUTE";
                 case WheelItem.Visor: return VisorOn ? "HIDE THE VISOR" : "SHOW THE VISOR";
-                case WheelItem.Focus: return Talos.Isolation ? "TURN OFF" : Alive(Talos.Emitter.Unit) ? Named(Talos.Emitter.Unit) : null;
+                case WheelItem.Focus: return Talos.Manual ? "TURN OFF" : Alive(Talos.Emitter.Unit) ? Named(Talos.Emitter.Unit) : null;
                 default: return null;
             }
         }
@@ -575,7 +575,7 @@ namespace NukeOps.NX
                     Said("LOCKS CLEARED", false, Tone.Cleared);
                     break;
                 case WheelItem.Focus:
-                    Said(Talos.Isolation ? "HIGHLIGHT OFF" : "HIGHLIGHTING " + Named(Talos.Emitter.Unit), false, Talos.Isolation ? Tone.FocusOff : Tone.FocusOn);
+                    Said(Talos.Manual ? "HIGHLIGHT OFF" : "HIGHLIGHTING " + Named(Talos.Emitter.Unit), false, Talos.Manual ? Tone.FocusOff : Tone.FocusOn);
                     focusRequest = true;
                     break;
             }

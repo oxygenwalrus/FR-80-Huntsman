@@ -36,7 +36,8 @@ namespace NukeOps.NX
     {
         // The BepInEx setting's identity (section, key) is a settings key, like a JsonKey: it must not change with a spelling change of the name, or players lose their choice.
         // tools/nxs/hades_gate.py checks the section against the data file's name.
-        internal const string Section = "Hades Missiles Defence", Key = "Automatic missile defence";
+        // On by default again (2026-12-28). A new key: the "off" that every config file holds for the old "Automatic missile defence" was only its default.
+        internal const string Section = "Hades Missiles Defence", Key = "Automatic belly laser";
         internal const string Description = "The belly laser automatically engages missiles fired at this aircraft (missiles only, never other targets). Manual use of the laser is unchanged. Online only if the host allows automation. Untick to turn the automatic mode off; takes effect at once.";
         internal const string MarkerName = "NXHADES";
 

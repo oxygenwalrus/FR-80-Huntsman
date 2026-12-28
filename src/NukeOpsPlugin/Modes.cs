@@ -63,7 +63,8 @@ namespace NukeOps.NX
         /// <summary>A switch for something ARGUS does by itself: "Automatic defences" is over it, and the host's choice applies.</summary>
         internal static ConfigEntry<bool> Automation(ConfigEntry<bool> entry, string id)
         {
-            if (entry != null) automation.Add(entry);
+            if (entry != null && automation.Add(entry))
+                entry.SettingChanged += (s, e) => { if (ModeRules.StepsAside(Automatic, entry.Value)) Automatic = AutoLevel.Custom; };
             return Shared(entry, id);
         }
 
@@ -87,8 +88,8 @@ namespace NukeOps.NX
         {
             vanilla = config.Bind(Quick, "I like Nuclear Option", false,
                 "Flies the Huntsman as close to a stock aircraft as possible: no ARGUS or TALOS, no automation, no see-through visor, the game's own screens and HUD. The jet and its weapons are unchanged. Your other settings are kept and return when you untick this.");
-            automatic = config.Bind(Quick, "Automatic defences", AutoLevel.Custom,
-                "Belly laser, towed decoy, flares and jammer, and the DIRCM turrets. All: ARGUS works all four for you. Off: none of them, you press everything. Custom: each as its own switch below says. Online they only work if the host allows automation.");
+            automatic = config.Bind(Quick, "Automatic defences", AutoLevel.All,
+                "Belly laser, towed decoy, flares and jammer, and the DIRCM turrets. All: ARGUS works all four for you. Off: none of them, you press everything. Custom: each as its own switch below says; switching one of them off picks this for you. Online they only work if the host allows automation.");
             share = config.Bind(Host, "Everyone uses my settings", true,
                 "When you host: players who joined use your choices for the big gameplay switches (ARGUS and TALOS, automation, combat aids). Keys, sounds and picture settings stay their own. Does nothing when you are not the host.");
             allow = config.Bind(Host, "Allow automation in multiplayer", false,

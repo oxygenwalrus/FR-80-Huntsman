@@ -16,6 +16,8 @@ namespace NukeOps.NX
 
         // The one switch over the four automatic defences: all off, each as its own switch says, or all on.
         public static bool Own(bool own, bool automation, AutoLevel level) => !automation || level == AutoLevel.Custom ? own : level == AutoLevel.All;
+        // Changing one defence's own switch against All or Off means the pilot wants their own mix: the one switch then steps aside.
+        public static bool StepsAside(AutoLevel level, bool own) => level != AutoLevel.Custom && own != (level == AutoLevel.All);
         public static AutoLevel Next(AutoLevel level) => level == AutoLevel.Custom ? AutoLevel.All : level == AutoLevel.All ? AutoLevel.Off : AutoLevel.Custom;
         public static string Word(AutoLevel level) => level == AutoLevel.All ? "ALL ON" : level == AutoLevel.Off ? "ALL OFF" : "MY SWITCHES";
 

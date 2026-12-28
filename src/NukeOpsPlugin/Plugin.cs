@@ -41,7 +41,7 @@ namespace NukeOps.NX
         internal static ConfigEntry<bool> StartupChecks;        // Huntsman cockpit startup checks (HuntsmenStartup.cs): BepInEx setting, default on, read when the cockpit screens are made
 #endif
 #if NXF_HADES
-        internal static ConfigEntry<bool> HadesAuto;    // Hades Missiles Defence automatic mode (HadesDefence.cs): BepInEx setting, default off, read live; bound only in a DLL built with NXF_HADES
+        internal static ConfigEntry<bool> HadesAuto;    // Hades Missiles Defence automatic mode (HadesDefence.cs): BepInEx setting, default on, read live; bound only in a DLL built with NXF_HADES
 #else
         internal static ConfigEntry<bool> HadesAuto => null;     // this aircraft's DLL has no Hades: never bound (HadesDefence.On then reads "on", and nothing applies it)
 #endif
@@ -155,7 +155,7 @@ namespace NukeOps.NX
 #if NXF_HADES
             Guard("Hades setting", () =>
             {
-                HadesAuto = Config.Bind(HadesDefence.Section, HadesDefence.Key, false, HadesDefence.Description);
+                HadesAuto = Config.Bind(HadesDefence.Section, HadesDefence.Key, true, HadesDefence.Description);
                 Modes.Automation(HadesAuto, "hades");
                 Modes.Changed += HadesDefence.OnSettingChanged;
                 HadesAuto.SettingChanged += (s, e) => HadesDefence.OnSettingChanged();

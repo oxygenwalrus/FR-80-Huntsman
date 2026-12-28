@@ -58,8 +58,10 @@ namespace NukeOps.NX
             return l <= r ? left : right;
         }
 
+        /// <summary>Quiet this icon for the highlighted radar? Only when the pilot asked for it: a radar highlighted by itself
+        /// is marked and nothing else, so no contact fades or disappears unasked.</summary>
         internal static bool Suppress(bool protectedIcon, bool manual, bool groundOrFriendly, bool inCone) =>
-            !protectedIcon && (inCone || (manual && groundOrFriendly));
+            manual && !protectedIcon && (inCone || groundOrFriendly);
 
         internal static bool QuickDesignateAllowed(bool multiplayer, bool observed) => !multiplayer && observed;
     }

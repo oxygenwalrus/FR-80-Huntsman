@@ -38,7 +38,7 @@ namespace NukeOps.NX
         internal const float PressFlaresAt = 6f, PressJammerAt = 10f;
 
         /// <summary>The countermeasure the pilot must press for this missile, because nothing will press it for them.
-        /// automatic: "Auto flares and jammer" is on and able. It never feeds the planner: this is only what is shown.</summary>
+        /// automatic: "Automatic flares and jammer" is on and able. It never feeds the planner: this is only what is shown.</summary>
         internal static Decoy Press(in Incoming m, in Call call, bool automatic, bool flares, bool jammer)
         {
             float t = m.TimeToGo;

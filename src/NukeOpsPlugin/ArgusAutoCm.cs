@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace NukeOps.NX
 {
-    // Option, off by default: ARGUS presses the countermeasure button for the pilot when a countermeasure can do some good
+    // Option, on by default: ARGUS presses the countermeasure button for the pilot when a countermeasure can do some good
     // (director 2026-12-14: "add options worth adding"; "jamming is used to defeat ARH threats"; own code).
     // It goes through the game's own button path (Aircraft.Countermeasures), so ammunition and multiplayer behave as for the
     // pilot. Flares against heat, the radar jammer against radar missiles (it only weakens our radar return, so a missile
@@ -29,7 +29,8 @@ namespace NukeOps.NX
 
         internal static void Start(ConfigFile config)
         {
-            on = Modes.Automation(config.Bind(ArgusOptions.Main, "Auto flares and jammer", false,
+            // A new key, so the old default "off" saved under "Auto flares and jammer" does not carry over.
+            on = Modes.Automation(config.Bind(ArgusOptions.Main, "Automatic flares and jammer", true,
                 "ARGUS drops flares against heat missiles and runs the radar jammer against radar missiles for you. The laser gets the power first. Your own button and station choice win. Online only if the host allows automation."), "autocm");
             if (instance != null) return;
             try

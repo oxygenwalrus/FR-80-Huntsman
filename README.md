@@ -94,10 +94,10 @@ start. The menu opens on the settings below; tick **Advanced settings** for the 
 
 | Setting | Default | What it does |
 |---|---|---|
-| Automatic defences (`Quick switches`) | Custom | One switch over the four below. All: the jet works all of them. Off: none. Custom: each as its own switch says. |
-| Belly laser (HADES) (`Hades Missiles Defence`, `Automatic missile defence`) | **off** | The belly laser engages missiles fired at this aircraft (missiles only, no other targets). Manual use of the laser is unchanged. |
+| Automatic defences (`Quick switches`) | **All** | One switch over the four below. All: the jet works all of them. Off: none. Custom: each as its own switch says; switching one of them off picks this for you. |
+| Belly laser (HADES) (`Hades Missiles Defence`, `Automatic belly laser`) | on | The belly laser engages missiles fired at this aircraft (missiles only, no other targets). Manual use of the laser is unchanged. |
 | Towed decoy (ECHO) (`ECHO Towed Decoy`, `Automatic towed decoy`) | on | Releases a decoy against radar missiles. Two per sortie. |
-| Flares and jammer (`Auto flares and jammer`) | **off** | Presses the countermeasure button for you. Your own press wins. |
+| Flares and jammer (`Automatic flares and jammer`) | on | Presses the countermeasure button for you. Your own press wins. |
 | Turrets against heat missiles (DIRCM) (`Automatic DIRCM`) | on | Breaks the lock of heat seekers. |
 
 **3. Multiplayer (host)**, used only when you host
@@ -113,6 +113,7 @@ Among the advanced settings:
 |---|---|---|
 | Long-range pulse laser | off | The pulse laser kills aircraft from up to 5 km and damages them up to 12 km. Off: it kills inside 2 km, and the damage falls off to nothing at 8 km. Online only the host's choice counts. |
 | Dart II optical fallback | off | Single player only. A Dart II that a flare drew off can find its target again by eye, if the target is ahead of it and in clear view. |
+| Mark a radar that tracks you (`Automatic radar highlight`) | on | Marks an enemy radar that tracks you or guides a missile at you. It hides nothing. |
 | Custom radar screen | on | Uses the custom TAC map instead of the vanilla radar screen. Takes effect at once. |
 
 ## Multiplayer
