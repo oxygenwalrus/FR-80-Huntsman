@@ -29,7 +29,7 @@ In multiplayer everyone should use the same file.
 
 ## Fixed
 
-- **Helmet display is readable** against bright sky and cloud, and its words no longer run over the range scale, the gauges or SHOOT.
+- **Helmet display is readable** against bright sky and cloud, and its words no longer run over the gauges or SHOOT.
 - **Helios hits its target** instead of passing short of it, and arms in time.
 - The DIRCM turrets no longer drop the missile they are tracking.
 - The main artificial horizon: pitch lines, bank pointer, flight-path marker and altitude tape move as they should.
@@ -38,6 +38,7 @@ In multiplayer everyone should use the same file.
 ## Known
 
 - Sea Wraith's attack on a single land vehicle can still miss it.
+- The launch verdict (SHOOT, NO ESCAPE and the weapon line) can still lie over the range scale when the target is high and to the right.
 - A "FUEL --:-" readout that reads poorly has been reported and is not fixed.
 
 ## Multiplayer rules
