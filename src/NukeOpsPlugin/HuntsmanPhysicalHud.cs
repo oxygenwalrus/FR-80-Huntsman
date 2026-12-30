@@ -41,10 +41,12 @@ namespace NukeOps.NX
         {
             harmony.Patch(HarmonyLib.AccessTools.Method(typeof(PhysicalHUDAppManager), "Initialize", new[]{typeof(Aircraft)}),
                 prefix:new HarmonyLib.HarmonyMethod(typeof(HuntsmanPhysicalHud), nameof(PlaceInstruments)));
+            VisorRangeScale.Apply(harmony);
         }
         static void PlaceInstruments(PhysicalHUDAppManager __instance, Aircraft __0)
         {
             if (!__0 || !NxOwn.Is(__0)) return;
+            VisorRangeScale.Column(__instance);
             int moved=0;
             foreach (var app in __instance.GetComponentsInChildren<PhysicalHUDApp>(true))
             {

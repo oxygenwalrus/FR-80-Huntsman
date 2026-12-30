@@ -6,7 +6,8 @@ namespace NukeOps.NX
     // temporary frame spikes from constantly reallocating the render targets.
     internal sealed class ArgusQuality
     {
-        float mean,slow,fast;
+        const float Wait=3,Trial=8,LongestWait=60;
+        float mean,slow,fast,trial,wait=Wait;
         internal float Current { get; private set; }=1;
         internal float Fps => mean>0 ? 1/mean : 0;
         internal float Sample(float dt,float limit,int fps,bool auto)
@@ -14,12 +15,19 @@ namespace NukeOps.NX
             Current=Math.Min(Current,limit);
             if (dt>0 && dt<.25f)
                 mean=mean<=0 ? dt : mean+(dt-mean)*(1-(float)Math.Exp(-dt/.5));
-            if (!auto) { slow=fast=0; return Current=limit; }
+            if (!auto) { slow=fast=trial=0; wait=Wait; return Current=limit; }
             if (dt<=0 || dt>=.25f) return Current;
             slow=mean*fps>1.12f ? slow+dt : 0;
-            fast=mean*fps<.94f ? fast+dt : 0;
-            if (slow>=1.5f) { Current=Math.Max(.5f,Current-.125f); slow=0; }
-            if (fast>=3) { Current=Math.Min(limit,Current+.125f); fast=0; }
+            // Running at the target counts as recovered: behind a frame cap or vsync it never runs faster.
+            fast=mean*fps<1.05f ? fast+dt : 0;
+            // Each step up is a trial. One that costs the frame rate doubles the wait before the next; one that holds resets it.
+            if (trial>0 && (trial-=dt)<=0) wait=Wait;
+            if (slow>=1.5f)
+            {
+                if (trial>0) { wait=Math.Min(LongestWait,wait*2); trial=0; }
+                Current=Math.Max(.5f,Current-.125f); slow=0;
+            }
+            if (fast>=wait && Current<limit) { Current=Math.Min(limit,Current+.125f); fast=0; trial=Trial; }
             return Current;
         }
     }
@@ -59,6 +67,13 @@ namespace NukeOps.NX
         // Lose the periphery before the central view. No periodic full-screen flashing.
         internal static float Coverage(float damage)
             => 1-.76f*Smooth((damage-.42f)/.43f);
+        // The see-through cone in degrees: clear to inner, faded out at outer. Damage closes it towards the centre.
+        internal static void Cone(float radius,float feather,float damage,out float inner,out float outer)
+        {
+            float left=Coverage(damage);
+            outer=radius*left;
+            inner=Math.Max(1,(radius-feather)*left);
+        }
 
         // Surface IDs stored in _Relief.a (exact integers in ARGBHalf).
         internal const int SurfaceSky = 0;
@@ -79,14 +94,15 @@ namespace NukeOps.NX
         // Priority order for Huntsman tactical silhouette promotion (highest priority wins).
         // NOMNOM Policy 4: callers must only pass units already known to the local faction or TALOS.
         internal static int PromoteSurface(int baseSurface, bool hadesEngaged, bool hadesMasked,
-            bool isolatedEmitter, bool playerLocked, bool argusRecommended, bool threatOnlyMode)
+            bool isolatedEmitter, bool playerLocked, bool argusRecommended, bool threatOnlyMode, bool inbound=false)
         {
             if (hadesEngaged) return SurfaceHadesEngaged;
             if (hadesMasked) return SurfaceHadesMasked;
             if (isolatedEmitter) return SurfaceIsolatedEmitter;
             if (playerLocked) return SurfacePlayerLocked;
             if (argusRecommended) return SurfaceArgusRecommended;
-            return threatOnlyMode ? SurfaceSky : baseSurface;
+            // A missile coming at this aircraft is a threat whether or not Hades is dealing with it.
+            return threatOnlyMode && !inbound ? SurfaceSky : baseSurface;
         }
 
         // Mode-switch vertical scanline sweep: 0 when inactive, (0..1] during the 0.32 s sweep.

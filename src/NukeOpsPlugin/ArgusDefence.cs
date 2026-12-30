@@ -10,9 +10,13 @@ namespace NukeOps.NX
     {
         readonly DefenceRules.Defeats defeats = new DefenceRules.Defeats();
         Aircraft defeatsOwner;
-        float defeatedUntil, nextMask, nextRing, maskHeading, maskSeconds = float.PositiveInfinity, ringKm;
-        int defeatedCount;
+        float nextMask, nextRing, maskHeading, maskSeconds = float.PositiveInfinity, ringKm;
         Missile maskFor;
+        readonly DefeatCauses causes = new DefeatCauses();
+        readonly System.Collections.Generic.Dictionary<int, Missile> inboundById = new System.Collections.Generic.Dictionary<int, Missile>();
+        readonly System.Collections.Generic.List<int> beatenIds = new System.Collections.Generic.List<int>();
+        DefeatNote defeatNote;
+        internal string DefeatText => defeatNote.Text(Time.time);
 
         readonly HuntsmanDircm dircm = new HuntsmanDircm();
         readonly Ladder ladder = new Ladder();
@@ -21,7 +25,7 @@ namespace NukeOps.NX
         readonly Call[] ladderCalls = new Call[Ladder.Max];
         internal int LadderCount { get; private set; }
         internal Missile LadderMissile(int index) => inboundSorted[index];
-        internal bool LadderCaptured(int index) => incomingSorted[index].Captured;
+        internal ref readonly Incoming LadderIncoming(int index) => ref incomingSorted[index];
         internal Call LadderCall(int index) => ladderCalls[index];
         internal Missile LadderBreak { get; private set; }
         internal float RunClearance { get; private set; }
@@ -96,12 +100,15 @@ namespace NukeOps.NX
             {
                 defeatsOwner = aircraft;
                 defeats.Clear();
+                causes.Clear();
+                inboundById.Clear();
+                defeatNote.Clear();
                 ladder.Clear();
                 towSpent = false;
                 towQuietUntil = 0;
                 advisedFor = null;
                 advisedMove = DefenceMove.None;
-                defeatedUntil = 0f;
+                ClearJoint();
                 maskFor = null;
                 chargeSeen = -1f;
                 chargeRate = DefaultChargeRate;
@@ -118,7 +125,7 @@ namespace NukeOps.NX
             Missile worst = null, shooterFor = null;
             float soonest = float.PositiveInfinity, shooterSoonest = float.PositiveInfinity;
             Array.Clear(inboundSorted, 0, LadderCount);
-            LadderCount = 0;
+            LadderCount = trailingCount = 0;
             LadderBreak = null;
             RunClearance = float.PositiveInfinity;
             RunPartial = false;
@@ -131,10 +138,13 @@ namespace NukeOps.NX
                 var delta = missile.GlobalPosition().AsVector3() - origin;
                 float distance = delta.magnitude;
                 if (distance <= 0f) continue;
+                inboundById[missile.GetInstanceID()] = missile;
                 float time = TalosRules.TimeToGo(distance, -Vector3.Dot(delta, missile.transform.forward * missile.speed - velocity) / distance);
                 if (float.IsInfinity(time))                      // no longer closing: beaten, unless it is still getting going
                 {
                     if (missile.timeSinceSpawn < 6f || missile.EngineOn()) defeats.Incoming(missile.GetInstanceID(), 99f);
+                    // Outrun for now, but still after us: a turn for another missile can bring it back.
+                    if (trailingCount < trailing.Length && Vector3.Angle(missile.transform.forward, -delta) < 50f) trailing[trailingCount++] = missile;
                     continue;
                 }
                 defeats.Incoming(missile.GetInstanceID(), time);
@@ -167,7 +177,8 @@ namespace NukeOps.NX
 #endif
 #if NXF_ECHO
             EchoDecoy.ByAircraft.TryGetValue(aircraft, out var echo);
-            if (now >= towQuietUntil) towSpent = false;
+            // One tow per salvo, except that a missile destroying it frees the spare at once.
+            if (now >= towQuietUntil || (echo != null && echo.Hit)) towSpent = false;
             if (echo != null && EchoDecoy.On)
             {
                 kit.EchoAllowed = echo.AutoReady && !towSpent;
@@ -175,19 +186,22 @@ namespace NukeOps.NX
                 kit.EchoCharges = echo.Remaining;
             }
 #endif
+            var button = LadderCount > 0 ? ArgusAutoCm.Pressed(aircraft) : Decoy.None;
             for (int i=0; i<LadderCount; i++)
             {
                 var m = inboundSorted[i];
                 ref var t = ref incomingSorted[i];
                 t.Seeker = m.GetSeekerType();
-                if (t.Seeker == "IR") t.DircmCover = dircm.Cover(m, kit.DircmFree);
+                if (t.Seeker == "IR") { t.DircmCover = dircm.Cover(m, kit.DircmFree); t.DircmHad = dircm.Had(m, now); }
                 t.SeekerLit = m.seekerMode != Missile.SeekerMode.passive;
+                t.Auto = jointAuto.Contains(t.Id);
                 if (t.Seeker == "ARH" || t.Seeker == "SARH")
                 {
                     towQuietUntil = now + 8f;
                     ArgusRadar.Jamming(aircraft, m, JamStrength(), out t.Hidden, out t.Breaks);
 #if NXF_ECHO
                     t.Captured = echo != null && EchoDecoy.On && EchoDecoy.IsCapturedBy(m,echo);
+                    t.EchoResists = echo != null && EchoDecoy.On && (echo.Resisted(m) || (echo.Full && !t.Captured));    // a full decoy is no help to the others
 #endif
                 }
 #if NXF_HADES
@@ -196,6 +210,10 @@ namespace NukeOps.NX
                 t.LaserBlocked = !t.LaserHas && !(laser && driver.ReadArc(mount, m, out t.LaserIn));
                 if (!t.LaserBlocked) kit.Laser = true;
 #endif
+                if (t.Captured) defeats.Held(t.Id, t.TimeToGo);
+                bool heat = t.Seeker == "IR";
+                causes.Look(t.Id, now, t.LaserHas, t.Captured, heat && dircm.Sees(m),
+                    button == Decoy.Flare ? (heat ? button : Decoy.None) : heat ? Decoy.None : button);     // flares do nothing to radar, jamming nothing to heat
             }
 #if NXF_ECHO
             // A manual cut suppresses the spare until this radar salvo has cleared.
@@ -214,7 +232,10 @@ namespace NukeOps.NX
                 if (c.Effect != Effect.Beaten && (c.Plan == LaserPlan.Burning || c.Plan == LaserPlan.Next || c.Plan == LaserPlan.Queued))
                     next.HadesHasIt = true;
             }
+            dircm.Begin();
             dircm.Fire(now, inboundSorted, ladderCalls, LadderCount);
+            DazzleTrailing(kit.DircmFree, now);
+            foreach (int id in dircm.Broken) causes.Dircm(id, now);
             ladderAt = now;
 #if NXF_ECHO
             if ((requested & Act.Echo) != 0 && echo != null && !towSpent && echo.AutoReady)
@@ -253,13 +274,17 @@ namespace NukeOps.NX
                 next.HadesHasIt = false;
                 worst = null;
             }
-            int beaten = defeats.End();
-            if (beaten > 0)
+            defeats.End(beatenIds);
+            foreach (int id in beatenIds)
             {
-                defeatedCount = now < defeatedUntil ? defeatedCount + beaten : beaten;
-                defeatedUntil = now + 2.5f;
+                // Gone or blown up (shot down, or its own warhead at the decoy), rather than flying on without us.
+                bool destroyed = !inboundById.TryGetValue(id, out var gone) || gone == null || gone.disabled;
+                var by = causes.Judge(id, now, destroyed, out var running);
+                defeatNote.Add(by, running, now);
+                Plugin.Log.LogInfo($"ARGUS defence: #{id} {DefenceWords.Defeated(1, by, running)} ({(destroyed ? "destroyed" : "lost us, flew on")})");
             }
-            next.Defeated = now < defeatedUntil ? defeatedCount : 0;
+            if (LadderCount == 0 && defeats.Count == 0) { inboundById.Clear(); causes.Clear(); }
+            next.Defeated = defeatNote.Count(now);
 
             if (shooterFor != null)
             {
@@ -279,8 +304,18 @@ namespace NukeOps.NX
                 var move = DefenceRules.Choose(radar, type == "ARH" && worst.seekerMode == Missile.SeekerMode.passive, type == "IR",
                     soonest, picture.Advice == NotchAdvice.Hidden, maskSeconds);
                 // Outrunning beats every seeker, so it beats the notch and the beam; ground, and a radar that cannot see us, come first.
-                var run = move != DefenceMove.Mask && picture.Advice != NotchAdvice.Hidden ? Outrun(worst, origin, velocity, now, inboundSorted, LadderCount) : default;
+                // Two or more: one course against them all, and the automatic defences for what it leaves over.
+                bool shared = Joint(worst, soonest, kit, origin, velocity, now);
+                var run = !shared && move != DefenceMove.Mask && picture.Advice != NotchAdvice.Hidden ? Outrun(worst, origin, velocity, now, inboundSorted, LadderCount) : default;
                 if (run.Answer != RunRules.Answer.No) move = DefenceMove.Run;
+                if (shared)
+                {
+                    move = JointMove();
+                    if (joint.For >= 0) picture = jointRadar[joint.For];
+                    if (move == DefenceMove.Run)
+                        run = new RunRules.Plan { Answer = JointAnswer(), Seconds = joint.Seconds, Clearance = joint.Clearance };
+                    next.Shared = jointWords;
+                }
                 next.Move = move;
                 next.ThreatSeconds = soonest;
                 next.Radar = picture;
@@ -296,8 +331,11 @@ namespace NukeOps.NX
                 next.Notch = move == DefenceMove.Notch;
                 if (move == DefenceMove.Notch || move == DefenceMove.Beam)
                 {
+                    if (shared && joint.For >= 0)
+                        bearing = Heading((picture.Valid ? picture.Source : jointMembers[joint.For].GlobalPosition().AsVector3()) - origin);
                     float side = TalosRules.Notch(bearing, heading, out next.NotchLeft, out next.NotchRight,
                         Talos.Move == move ? Talos.MoveHeading : move == DefenceMove.Notch && Talos.Notch ? Talos.PreferredNotch : float.NaN);
+                    if (shared) side = joint.Heading;
                     next.MoveHeading = side;
                     if (move == DefenceMove.Notch) next.PreferredNotch = side;
                     var inputs = aircraft.GetInputs();
@@ -308,17 +346,18 @@ namespace NukeOps.NX
                 else if (move == DefenceMove.Run)
                 {
                     RunClearance = run.Clearance;
-                    RunPartial = runGroup.Partial;
+                    RunPartial = !shared && runGroup.Partial;
                     next.RunAnswer = run.Answer;
                     next.RunWait = Talos.Move == DefenceMove.Run && Talos.RunAnswer == run.Answer && Talos.RunWait <= 0f ? 0f : run.Wait;
                     next.MoveSeconds = run.Seconds;
-                    next.MoveHeading = run.Answer == RunRules.Answer.Holding ? heading : runHeading;
+                    next.MoveHeading = run.Answer == RunRules.Answer.Holding ? heading : shared ? joint.Heading : runHeading;
                 }
                 LogDefence(worst, next);
             }
             else
             {
                 maskFor = null;
+                ClearJoint();
                 if (next.HadesHasIt) next.Notch = false;
             }
 

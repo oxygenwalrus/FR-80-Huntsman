@@ -56,20 +56,27 @@ namespace NukeOps.NX
             internal void Begin() => seen.Clear();
             internal void Incoming(int id, float timeToGo) { seen.Add(id); last[id] = timeToGo; }
 
-            internal int End()
+            /// <summary>The towed decoy has it: it goes off at the decoy, a few tenths of a second behind us, and still counts as beaten.</summary>
+            internal void Held(int id, float timeToGo) => Incoming(id, timeToGo + 2f * DefeatSpare);
+
+            internal int End(List<int> beaten = null)
             {
                 gone.Clear();
+                beaten?.Clear();
                 int count = 0;
                 foreach (var pair in last)
                     if (!seen.Contains(pair.Key))
                     {
                         gone.Add(pair.Key);
-                        if (pair.Value > DefeatSpare) count++;
+                        if (pair.Value <= DefeatSpare) continue;
+                        count++;
+                        beaten?.Add(pair.Key);
                     }
                 foreach (int id in gone) last.Remove(id);
                 return count;
             }
 
+            internal int Count => last.Count;
             internal void Clear() { last.Clear(); seen.Clear(); }
         }
     }

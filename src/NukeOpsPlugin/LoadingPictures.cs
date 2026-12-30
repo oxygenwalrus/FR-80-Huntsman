@@ -51,7 +51,8 @@ namespace NukeOps.NX
                     stream.CopyTo(memory);
                     bytes = memory.ToArray();
                 }
-                var texture = new Texture2D(2, 2, TextureFormat.RGB24, false) { wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontUnloadUnusedAsset };
+                // 1 MB instead of 8 each on the graphics card, with slightly blocky gradients: only when asked for.
+                var texture = new Texture2D(2, 2, HuntsmanGraphics.Light ? TextureFormat.DXT1 : TextureFormat.RGB24, false) { wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontUnloadUnusedAsset };
                 if (!ImageConversion.LoadImage(texture, bytes, true)) { Plugin.Log.LogWarning("Loading picture unreadable: " + name); continue; }
                 var sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f));
                 sprite.hideFlags = HideFlags.DontUnloadUnusedAsset;

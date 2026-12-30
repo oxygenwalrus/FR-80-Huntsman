@@ -63,6 +63,7 @@
     <Error Condition="'$(NobpPath)' == '' Or !Exists('$(NobpPath)')" Text="Release build needs -p:NobpPath=&lt;built .nobp&gt; (tools/Build-NX.ps1 passes it)" />
   </Target>
   <ItemGroup>
+    <EmbeddedResource Include="Exhaust.pcm" LogicalName="Huntsman.Exhaust" />
     <EmbeddedResource Include="Dazzlers.bin" LogicalName="Huntsman.Dazzlers" />
   </ItemGroup>
 </Project>

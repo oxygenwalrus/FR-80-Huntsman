@@ -4,6 +4,8 @@ using System.Text;
 namespace NukeOps.NX
 {
     // The rules behind the quick switches and the host's multiplayer settings (player requests, 2026-12-20). Pure: tested offline.
+    public enum AutoLevel { Off, Custom, All }
+
     public static class ModeRules
     {
         public const string Version = "1";
@@ -11,6 +13,13 @@ namespace NukeOps.NX
 
         // "I like Nuclear Option" always wins on this machine; then the host's value while joined to a sharing host; then our own.
         public static bool Effective(bool own, bool vanilla, bool? host) => !vanilla && (host ?? own);
+
+        // The one switch over the four automatic defences: all off, each as its own switch says, or all on.
+        public static bool Own(bool own, bool automation, AutoLevel level) => !automation || level == AutoLevel.Custom ? own : level == AutoLevel.All;
+        // Changing one defence's own switch against All or Off means the pilot wants their own mix: the one switch then steps aside.
+        public static bool StepsAside(AutoLevel level, bool own) => level != AutoLevel.Custom && own != (level == AutoLevel.All);
+        public static AutoLevel Next(AutoLevel level) => level == AutoLevel.Custom ? AutoLevel.All : level == AutoLevel.All ? AutoLevel.Off : AutoLevel.Custom;
+        public static string Word(AutoLevel level) => level == AutoLevel.All ? "ALL ON" : level == AutoLevel.Off ? "ALL OFF" : "MY SWITCHES";
 
         // Automatic countermeasures in a multiplayer session need the host's permission (never the joiner's own choice).
         public static bool MpBlocked(bool multiplayer, bool hosting, bool ownAllow, bool hostAllows)

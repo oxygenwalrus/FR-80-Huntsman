@@ -33,18 +33,23 @@ What it adds
 Settings (press F1 in game with the BepInEx Configuration Manager installed, or
 edit BepInEx\config\nukeops.huntsmen.cfg after the first start)
 -----------------------------------------------------------------------------
-Safety warnings start on. Extras start off: switch on what you want.
-Section "Cockpit Screens":
-- "Startup checks" (default: off). The cockpit startup checks when you take the
-  aircraft on the ground. Applies from your next aircraft.
-Sections "A.R.G.U.S. ..." (combat assistant):
-- Off by default: shoot cue and target card; laser, notch and landing guides;
-  own missile status; auto threat isolation; unit outlines; flight, shoot,
-  contact, weapon, reply and advisory voice calls; replacing the game's stall
-  and overspeed sounds. Auto flares and jammer and SAM range domes stay off.
+The menu opens on the settings that matter. Tick "Advanced settings" for the rest.
+You do not have to change anything: in single player every automatic defence is
+on from the start.
+- "Automatic defences" (default: All). One switch over the four below. Off: none
+  of them. Custom: each as its own switch says; switching one of them off picks
+  this for you.
+  - Belly laser (HADES): shoots at missiles fired at this aircraft, never at
+    other targets.
+  - Towed decoy (ECHO): against radar missiles, two per sortie.
+  - Flares and jammer: presses the countermeasure button for you.
+  - Turrets (DIRCM): against heat-seeking missiles.
+- "I like Nuclear Option" (default: off). No assistants, no automation, no visor.
+- "Show the ARGUS visor" (default: on). Off only hides it; the defences go on.
+- "Allow automation in multiplayer" (default: off). For hosts. Without it the
+  automatic defences do not work online.
 
-Section "Hades Missiles Defence":
-- "Automatic missile defence" (default: off). The belly laser automatically
-  engages missiles fired at this aircraft (missiles only, never other targets).
-  Single player only: it never works in a multiplayer session. Manual use of the
-  laser is unchanged. Takes effect at once.
+Keys: fourth mouse button = accept (tap) or task wheel (hold); fifth = full
+visor (hold); the key left of 1 = next view; Insert = towed decoy.
+The pilot's guide, docs/HUNTSMAN-GUIDE.html in the project repository, explains
+the visor and every word on it.

@@ -103,13 +103,14 @@ namespace NukeOps.NX
         Material[] unitBack,unitOff;
         RenderTexture relief,mask,outside,sceneCopy,cabinCopy;
         Mesh quad,flipped;
+        Texture2D blank;
         int snapshot=-1;
         float lastWindow,lastRelief,lastScene,lastCabin;
         int statics;
         bool enabled,failed,upturned;
         float strength,opening,scale,night,grid,damage,width,lines;
         float outlinePx,unitIntensity,flirBoost,grainStrength,sweepProgress,clarityStrength;
-        bool unitSilhouettes,threatOnly,defending,sphereMode;
+        bool unitSilhouettes,threatOnly,defending,sphereMode,thermalUnits;
         ArgusVisor.MfdMode mfdMode=ArgusVisor.MfdMode.Visible;
         float sceneGrade;
         int paletteMode,samCount,plumeCount;
@@ -274,6 +275,11 @@ namespace NukeOps.NX
                 unitOff[i]=Make(i,0f,true);
             }
             quad=Quad(false); flipped=Quad(true);
+            // Stands in for the relief when nothing needs it. The shader takes the runway outline's thickness from this texture's
+            // height, so a small one (Texture2D.blackTexture) turns the outline into a blob over the middle of the view.
+            blank=new Texture2D(1,2048,TextureFormat.RGBA32,false,true) { name="DAS no relief",hideFlags=HideFlags.HideAndDontSave };
+            blank.SetPixels32(new Color32[2048]);
+            blank.Apply(false,true);
         }
 
         internal void SetTactical(Vector4[] samList,int sCount,Vector4[] plumeList,int pCount,Vector4[] deckCorners,bool hasDeck)
@@ -289,7 +295,7 @@ namespace NukeOps.NX
         internal void Frame(Aircraft ac,Camera main,Camera cabin,float intensity,float reveal,float quality,
                             float darkness,float lattice,float wear,Vector3 approach,float feather,float outline,
                             bool silhouettes,bool threatsOnly,float outlineWidthPx,float flir,float grain,
-                            bool isDefending,float sweep,ArgusVisor.MfdMode mfds,int palette,float clarity,bool sphere,float nightTint)
+                            bool isDefending,float sweep,ArgusVisor.MfdMode mfds,int palette,float clarity,bool sphere,float nightTint,bool hotUnits)
         {
             enabled=false;
             // Delay reclamation across brief head movements to avoid allocation churn.
@@ -326,6 +332,7 @@ namespace NukeOps.NX
                 paletteMode=palette;
                 clarityStrength=Mathf.Clamp01(clarity);
                 sphereMode=sphere;
+                thermalUnits=hotUnits;
                 enabled=true;
             }
             catch (Exception e) { Fail(e); }
@@ -389,9 +396,10 @@ namespace NukeOps.NX
             composite.SetVector("_Vision",new Vector4(night,strength,grid,1.25f));
             composite.SetVector("_Landing",new Vector4(landing.x,landing.y,upturned?1:0,camera.aspect));
             composite.SetVector("_Tone",new Vector4(landing.z,ArgusDasRules.Signal(damage),damage,Time.unscaledTime*2));
+            ArgusDasRules.Cone(ArgusVisor.Radius,width,damage,out float inner,out float outer);
             composite.SetVector("_Aperture",sphereMode
                 ? new Vector4(10f,11f,opening,lines)
-                : new Vector4(Mathf.Max(1,ArgusVisor.Radius-width)*Mathf.Deg2Rad,ArgusVisor.Radius*Mathf.Deg2Rad,opening,lines));
+                : new Vector4(inner*Mathf.Deg2Rad,outer*Mathf.Deg2Rad,opening,lines));
             composite.SetVector("_Style",new Vector4(outlinePx,unitIntensity,.14f,flirBoost));
             composite.SetVector("_Fx",new Vector4(grainStrength,Mathf.Repeat(Time.unscaledTime*30f,4096f),defending?1f:0f,sweepProgress));
             composite.SetColor("_Clear",ArgusStyle.Normal);
@@ -435,8 +443,10 @@ namespace NukeOps.NX
                         int subs=waterMesh.subMeshCount;
                         for (int s=0;s<subs;s++) cmd.DrawMesh(waterMesh,waterMatrix,sea,s,0);
                     }
-                    if (unitSilhouettes || needThermal)
-                        targets.DrawUnits(cmd,eye,ownAircraft,threatOnly && !needThermal,unitBack,unitOff);
+                    // Marking units in the thermal colours is a switch of its own. Off, they add nothing to what the silhouettes show.
+                    bool hot=needThermal && thermalUnits;
+                    if (unitSilhouettes || hot)
+                        targets.DrawUnits(cmd,eye,ownAircraft,threatOnly && !hot,unitBack,unitOff);
                     Parameters(eye,false);
                     composite.SetTexture("_Relief",relief);
                     if (snapshot==Time.frameCount && outside!=null)
@@ -451,7 +461,7 @@ namespace NukeOps.NX
                 {
                     Parameters(eye,false);
                     composite.SetVector("_DepthStep",Vector4.zero);
-                    composite.SetTexture("_Relief",Texture2D.blackTexture);
+                    composite.SetTexture("_Relief",blank);
                 }
                 if (sceneGrade>.001f)
                 {
@@ -512,7 +522,7 @@ namespace NukeOps.NX
                 composite.SetVector("_VisorOpt",new Vector4(clarityStrength,1f,cabinFlip,samCount));
             }
             composite.SetTexture("_Window",mask); composite.SetTexture("_Outside",outside);
-            composite.SetTexture("_Relief",relief!=null ? (Texture)relief : Texture2D.blackTexture);
+            composite.SetTexture("_Relief",relief!=null ? (Texture)relief : blank);
             cmd.SetRenderTarget(target);
             if (!sphereMode) Clip(cmd,cockpit,desc.width,desc.height);
             cmd.DrawMesh(SystemInfo.graphicsUVStartsAtTop ? flipped : quad,Matrix4x4.identity,composite,0,3);
@@ -539,7 +549,7 @@ namespace NukeOps.NX
             var shader=composite!=null ? composite.shader : null;
             if (unitBack!=null) foreach (var m in unitBack) if (m!=null) Object.Destroy(m);
             if (unitOff!=null) foreach (var m in unitOff) if (m!=null) Object.Destroy(m);
-            foreach (var obj in new Object[]{land,sea,include,ghost,exclude,composite,quad,flipped,shader})
+            foreach (var obj in new Object[]{land,sea,include,ghost,exclude,composite,quad,flipped,blank,shader})
                 if (obj!=null) Object.Destroy(obj);
         }
     }

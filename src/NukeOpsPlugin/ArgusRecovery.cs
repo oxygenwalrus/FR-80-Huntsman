@@ -18,6 +18,7 @@ namespace NukeOps.NX
             (Advisory == null || Advisory.Owns(ac));
         internal PilotLayout Layout;
         internal bool LayoutSelected, AutoLanding;
+        internal bool AllContacts;                           // VIEW ALL was asked for: the game's own A/A and A/G buttons hide nothing on the visor
         internal PilotLayout Effective => AutoLanding ? PilotLayout.LDG : Layout;
         internal int FuelKg, Minutes = -1, RangeKm = -1;
     }

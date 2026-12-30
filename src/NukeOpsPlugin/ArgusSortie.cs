@@ -39,7 +39,7 @@ namespace NukeOps.NX
         Airbase departure;
         bool serviced, haveSample, hadFuel, hadNav, wasLow, wasDamaged, wasBusy, fault;
         float quietUntil, damageUntil, recalculating, nextTraffic;
-        uint priorLost;
+        ulong priorLost;
         DamageSide priorEngine, priorWing;
         internal bool Arrival => flight.Arrival;
         internal Airbase RecoveryField => State.RtbActive && State.HasDestination ? destination : null;
@@ -82,7 +82,7 @@ namespace NukeOps.NX
             if (ArgusOptions.Captions && Time.unscaledTime >= ToastUntil)
             {
                 ToastText = captions[(int)tone - (int)Tone.CrewReady];
-                ToastRefused = false;
+                ToastRefused = ToastAnswers = false;
                 ToastUntil = Time.unscaledTime + 3;
             }
         }

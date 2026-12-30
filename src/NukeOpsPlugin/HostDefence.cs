@@ -11,7 +11,7 @@ namespace NukeOps.NX
         const float Every = .1f, Find = 2f;
         readonly Dictionary<Aircraft, HuntsmanDircm> served = new Dictionary<Aircraft, HuntsmanDircm>();
         readonly List<Aircraft> gone = new List<Aircraft>();
-        Missile[] missiles = new Missile[0];
+        readonly List<(float Range, Missile M, byte Cover, byte Had)> seen = new List<(float, Missile, byte, byte)>();
         readonly Missile[] shot = new Missile[3];
         readonly Call[] calls = new Call[3];
         float next, find;
@@ -49,11 +49,12 @@ namespace NukeOps.NX
                 gone.Clear();
                 foreach (var kv in served) if (!Served(kv.Key) || kv.Key.disabled) gone.Add(kv.Key);
                 foreach (var ac in gone) served.Remove(ac);
-                foreach (var ac in FindObjectsOfType<Aircraft>())
-                    if (NxOwn.Is(ac) && Served(ac) && !ac.disabled && !served.ContainsKey(ac)) served.Add(ac, new HuntsmanDircm());
+                var units = UnitRegistry.allUnits;
+                for (int i = 0; units != null && i < units.Count; i++)
+                    if (units[i] is Aircraft ac && NxOwn.Is(ac) && Served(ac) && !ac.disabled && !served.ContainsKey(ac)) served.Add(ac, new HuntsmanDircm());
             }
             if (served.Count == 0) return;
-            missiles = FindObjectsOfType<Missile>();
+            var missiles = LiveMissiles.All();
             foreach (var kv in served)
             {
                 var ac = kv.Key;
@@ -61,24 +62,66 @@ namespace NukeOps.NX
                 var dircm = kv.Value;
                 byte free = dircm.Ready(ac);
                 if (free == 0) continue;
-                int count = 0;
+                seen.Clear();
+                byte held = 0;
                 foreach (var m in missiles)
                 {
-                    if (count >= calls.Length) break;
                     byte cover = dircm.Cover(m, free);
                     if (cover == 0) continue;
-                    for (int head = 0; head < 3; head++)
-                    {
-                        if ((cover & (1 << head)) == 0) continue;
-                        shot[count] = m;
-                        calls[count] = new Call { Turret = head, Do = Act.Dircm };
-                        count++;
-                        free &= (byte)~(1 << head);
-                        break;
-                    }
+                    byte had = (byte)(dircm.Had(m, now) & cover);
+                    held |= had;
+                    seen.Add(((m.transform.position - ac.transform.position).sqrMagnitude, m, cover, had));
+                }
+                seen.Sort((x, y) => x.Range.CompareTo(y.Range));         // nearest first
+                int count = 0;
+                foreach (var s in seen)
+                {
+                    int head = DircmTrack.Pick(free, s.Cover, s.Had, held);
+                    if (head < 0) continue;
+                    shot[count] = s.M;
+                    calls[count++] = new Call { Turret = head, Do = Act.Dircm };
+                    free &= (byte)~(1 << head);
                 }
                 dircm.Fire(now, shot, calls, count);
             }
+        }
+    }
+
+    // Every missile in flight, shared by the host's DIRCM and decoy work and read from the game's own unit list. A search through every
+    // object of the scene, which each of them did up to ten times a second, now only checks that list now and then.
+    internal static class LiveMissiles
+    {
+        const float Every = .1f, Check = 5f;
+        static readonly List<Missile> list = new List<Missile>();
+        static float at = -1f, checkAt;
+        static bool search;
+
+        // Read it, do not keep it: the next call may refill it.
+        internal static List<Missile> All()
+        {
+            float now = Time.unscaledTime;
+            if (now >= at && now < at + Every) return list;
+            at = now;
+            list.Clear();
+            if (!search)
+            {
+                var units = UnitRegistry.allUnits;
+                for (int i = 0; units != null && i < units.Count; i++)
+                    if (units[i] is Missile m && m) list.Add(m);
+                if (now < checkAt) return list;
+                checkAt = now + Check;
+                foreach (var m in Object.FindObjectsOfType<Missile>())
+                {
+                    if (m.disabled || m.timeSinceSpawn < 1f || list.Contains(m)) continue;
+                    search = true;      // a game version that keeps missiles out of the unit list: search as before
+                    Plugin.Log.LogInfo("Missiles are not in the unit list on this game version; searching the scene instead");
+                    break;
+                }
+                if (!search) return list;
+                list.Clear();
+            }
+            list.AddRange(Object.FindObjectsOfType<Missile>());
+            return list;
         }
     }
 }

@@ -23,9 +23,10 @@ namespace NukeOps.NX
                 if (runway != null && runway.Landing && runway.Start != null && runway.End != null && runway.IsSuitable(query)) return true;
             return false;
         }
-        DamageSide engineFailed, wingCritical;
-        string[] lossLabels;
-        uint lostParts;
+        DamageReport airframe;                  // the damage page's own; null until its first look
+        DamageSide engineFailed => airframe != null ? airframe.Engines : DamageSide.None;
+        DamageSide wingCritical => airframe != null ? airframe.Wings : DamageSide.None;
+        ulong lostParts => airframe != null ? airframe.Lost : 0;
         DamagePulse pulse;
         TextCache routeText;
         AdvisoryTransition damage;
@@ -37,7 +38,7 @@ namespace NukeOps.NX
         internal VisorPhase Phase { get; set; }
         internal bool Defending => Phase == VisorPhase.Defend;
 
-        /// <summary>The aircraft's TalosBus even in Standby, so passive RWR bearings keep feeding the cockpit MFDs.</summary>
+        /// <summary>The aircraft's TalosBus even with ARGUS switched off, so passive RWR bearings keep feeding the cockpit MFDs.</summary>
         internal static TalosBus PassiveFor(Aircraft ac)
         {
             var bus = Local;
@@ -91,9 +92,9 @@ namespace NukeOps.NX
         internal static void Configure(ConfigFile config)
         {
             ArgusOptions.Bind(config);
-            mode = config.Bind(Section, "Mode", ArgusMode.Full, "Pilot advisory mode.");
-            cycle = config.Bind(Section, "Cycle Mode Key", KeyCode.None, "Cycle Full, Combat and Standby.");
-            Overlay = config.Bind(Section, "HMD Overlay", true, "Show ARGUS pilot advisories on the visor.");
+            mode = config.Bind(Section, "Mode", ArgusMode.Full, "Full also shows last-known positions and the open-bay warning. Combat leaves them out. Standby hides the visor. Warnings, sounds and the automatic defences keep working in all three.");
+            cycle = config.Bind(Section, "Cycle Mode Key", KeyCode.None, "Cycle Full, Combat and Standby (visor hidden).");
+            Overlay = config.Bind(Section, "HMD Overlay", true, "Show ARGUS on the visor. Off only hides it: warnings, sounds and the automatic defences keep working.");
             ArgusVisor.Configure(config);
             ConfigureTactics(config);
             ArgusHmd.StartOverlay();
@@ -101,6 +102,18 @@ namespace NukeOps.NX
             ArgusWheel.Start(config);
             ArgusAutoCm.Start(config);
             HuntsmanDircm.Bind(config);
+        }
+
+        /// <summary>The visor is drawn. Hiding it never stops the warnings, the defence planner or the automatic defences: only
+        /// "Enabled" and the stock-aircraft switch do that. (Up to 0.5.35 Standby quietly switched the defences off as well.)</summary>
+        internal static bool VisorOn => Overlay != null && Overlay.Value && mode.Value != ArgusMode.Standby;
+
+        static ArgusMode Running => ArgusRules.Running(ArgusOptions.Enabled, mode.Value);
+
+        static void SwitchVisor(bool on)
+        {
+            if (on && mode.Value == ArgusMode.Standby) mode.Value = ArgusMode.Full;
+            Overlay.Value = on;
         }
 
         internal static TalosBus Attach(Aircraft ac)
@@ -125,13 +138,7 @@ namespace NukeOps.NX
 
         void OnDisable() => Clear();
 
-        internal void ReportDamage(uint lost, DamageSide engine, DamageSide wing, string[] labels)
-        {
-            lossLabels = labels;
-            lostParts = lost;
-            engineFailed = engine;
-            wingCritical = wing;
-        }
+        internal void ReportDamage(DamageReport report) => airframe = report;
 
         void Navigate(ref ArgusState state, float now)
         {
@@ -218,12 +225,13 @@ namespace NukeOps.NX
                     return;
                 }
                 Local = this;
+                CheckStation();
                 bool canInput = !ArgusWheel.ConfigOpen && Time.timeScale > 0f && !HuntsmenRadarMap.TypingInField();
                 var key = cycle.Value;
                 if (canInput && key != KeyCode.None && Input.GetKeyDown(key)) mode.Value = ArgusRules.Next(mode.Value);
                 bool input = canInput && ReadTacticalInput();
                 float now = Time.time;
-                var current = ArgusOptions.Enabled ? mode.Value : ArgusMode.Standby;
+                var current = Running;
                 if (!input && now < next && current == State.Mode) return;
                 next = now + 0.1f;
                 float kg = 0, capacity = 0;
@@ -239,8 +247,8 @@ namespace NukeOps.NX
                     }
                 }
                 var state = ArgusRules.Fuel(current, kg, capacity, Reserve);
-                var loss = pulse.Update(lostParts, engineFailed, wingCritical, lossLabels, now);
-                ArgusRules.Damage(ref state, engineFailed, wingCritical, loss);
+                var loss = pulse.Update(airframe, now);
+                ArgusRules.Damage(ref state, airframe?.Banner, loss);
                 Home(ref state);
                 Navigate(ref state, now);
                 Route(ref state);

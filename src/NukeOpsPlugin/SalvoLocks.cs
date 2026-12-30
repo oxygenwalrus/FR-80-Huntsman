@@ -28,6 +28,9 @@ namespace NukeOps.NX
                 if (ac == null || !NxOwn.Is(ac) || __0 == null) return;
                 __0 = new List<Unit>(__0);
                 var st = __instance.currentWeaponStation;
+                int locked = __0.Count;
+                __0 = HuntsmenWeapons.HeliosSalvo(ac, st != null ? st.WeaponInfo : null, __0);
+                if (__0.Count != locked) Plugin.Log.LogInfo($"Salvo: {locked} locks shared by {__0.Count} Helios-M");
                 Plugin.Log.LogInfo($"Salvo: {(st != null && st.WeaponInfo != null ? st.WeaponInfo.weaponName : "?")} at {__0.Count} locks ({string.Join(", ", __0.ConvertAll(u => u != null ? u.unitName : "gone"))}), {(st != null ? st.Ammo : 0)} loaded");
             }
             catch (Exception e) { Plugin.Log.LogWarning("Salvo locks: " + e.Message); }

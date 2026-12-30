@@ -28,39 +28,34 @@ namespace NukeOps.NX
             mode == ArgusMode.Full ? ArgusMode.Combat :
             mode == ArgusMode.Combat ? ArgusMode.Standby : ArgusMode.Full;
 
+        /// <summary>The state ARGUS runs in. Standby as a state means switched off; Standby as the pilot's setting only hides the
+        /// visor, so it runs as Combat (nothing extra to show) with every warning and defence working.</summary>
+        internal static ArgusMode Running(bool enabled, ArgusMode setting) =>
+            !enabled ? ArgusMode.Standby : setting == ArgusMode.Standby ? ArgusMode.Combat : setting;
+
         internal static ArgusState Fuel(ArgusMode mode, float kg, float capacity, int reserve)
         {
             bool bingo = (mode == ArgusMode.Full || mode == ArgusMode.Combat)
                 && capacity > 0 && kg >= 0 && kg <= reserve;
             return new ArgusState {
                 Mode = mode, RtbActive = bingo, PulseFuelPanel = bingo,
-                BannerText = bingo ? "ARGUS: BINGO - RTB" : null,
+                BannerText = bingo ? "ARGUS: BINGO  RTB" : null,
                 RtbReason = bingo ? "BINGO" : null,
                 BannerSeverity = bingo ? ArgusSeverity.Caution : ArgusSeverity.Nominal
             };
         }
-        internal static void Damage(ref ArgusState state, DamageSide engine, DamageSide wing, string loss)
+        /// <summary>banner: the damage that sends the aircraft home, or null (DamageReport.Banner). loss: what has just gone (DamagePulse).</summary>
+        internal static void Damage(ref ArgusState state, string banner, string loss)
         {
             if (state.Mode != ArgusMode.Full && state.Mode != ArgusMode.Combat) return;
             state.PulseDamagePanel = loss != null;
             state.DamageText = loss;
-            if (engine == DamageSide.None && wing == DamageSide.None) return;
+            if (banner == null) return;
             state.RtbActive = true;
             state.BannerSeverity = ArgusSeverity.Critical;
-            state.BannerText = DamageBanner(engine, wing);
+            state.BannerText = banner;
             state.RtbReason = state.BannerText;
             if (loss == state.BannerText) state.DamageText = null;
-        }
-
-        internal static string DamageBanner(DamageSide engine, DamageSide wing)
-        {
-            // The MFD's words: engines "ENG L / ENG R" with OK / DAMAGED / FAILED, wings as the damage page names them.
-            if (engine != DamageSide.None)
-                return engine == DamageSide.Left ? "ENG L FAILED - RTB" :
-                    engine == DamageSide.Right ? "ENG R FAILED - RTB" : "ENG L+R FAILED - RTB";
-            if (wing == DamageSide.None) return null;
-            return wing == DamageSide.Left ? "L WING DAMAGED - RTB" :
-                wing == DamageSide.Right ? "R WING DAMAGED - RTB" : "L+R WING DAMAGED - RTB";
         }
 
         internal static float RelativeHeading(float destination, float view) =>
@@ -107,7 +102,7 @@ namespace NukeOps.NX
 
         static string Course(int heading, int km) => heading.ToString("000") + "/" + km + "KM";
 
-        // "ARGUS: BINGO - RTB" -> "ARGUS: BINGO RTB 090/38KM"
+        // "ARGUS: BINGO  RTB" -> "ARGUS: BINGO RTB 090/38KM"
         internal static string RouteBanner(string banner, int heading, int km) =>
             (banner.EndsWith(" - RTB", System.StringComparison.Ordinal) ? banner.Substring(0, banner.Length - 6) + " RTB" : banner)
             + " " + Course(heading, km);
@@ -116,14 +111,15 @@ namespace NukeOps.NX
             "TALOS: " + kind + " " + Course(bearing, km) + (weapon != null ? " - " + weapon : "");
 
         internal static string SaturatedBanner(int missiles) =>
-            missiles > 0 ? Talos + System.Math.Min(missiles, 9) + "X MSL - SATURATED" : Talos + HadesSaturated;
+            missiles > 0 ? Talos + System.Math.Min(missiles, 9) + "X MSL - " + HadesSaturated : Talos + HadesSaturated;
 
         // One vocabulary: the visor pill shows these words, the cockpit banner shows them after the "TALOS: " source tag.
         internal const string Talos = "TALOS: ", Argus = "ARGUS: ";
-        internal const string HadesSaturated = "HADES SATURATED", HadesMaskedLeft = "HADES MASKED - ROLL L",
-            HadesMaskedRight = "HADES MASKED - ROLL R", HadesTurnLeft = "HADES - TURN L", HadesTurnRight = "HADES - TURN R",
-            HadesHasIt = "HADES HAS IT - HOLD", HadesEngaging = "HADES ENGAGING", HadesReady = "HADES READY",
-            HadesLowCap = "HADES LOW CAP", EmitterIsolated = "EMITTER ISOLATED", BaysOpen = "BAYS OPEN - RADAR";
+        // An order starts with its verb and names the laser as what it is, not by its project name.
+        internal const string HadesSaturated = "LASER SATURATED", HadesMaskedLeft = "ROLL LEFT FOR LASER",
+            HadesMaskedRight = "ROLL RIGHT FOR LASER", HadesTurnLeft = "TURN LEFT FOR LASER", HadesTurnRight = "TURN RIGHT FOR LASER",
+            HadesHasIt = "LASER TRACK  HOLD STEADY", HadesEngaging = "LASER FIRING", HadesReady = "LASER READY",
+            HadesLowCap = "LASER CHARGING", EmitterIsolated = "RADAR HIGHLIGHTED", BaysOpen = "BAYS OPEN - RADAR";
 
         /// <summary>A banner without its "TALOS: " / "ARGUS: " source tag (the cockpit ticker marks the source with its pip).</summary>
         internal static string Untagged(string banner)
@@ -153,43 +149,6 @@ namespace NukeOps.NX
             source = owner;
             key = value;
             return text = composed;
-        }
-    }
-
-    [System.Flags]
-    internal enum DamageSide : byte { None = 0, Left = 1, Right = 2, Both = 3 }
-
-    internal struct DamagePulse
-    {
-        uint previous;
-        DamageSide previousEngine, previousWing;
-        uint recent;
-        DamageSide recentEngine, recentWing;
-        float until;
-        internal string Update(uint lost, DamageSide engine, DamageSide wing, string[] labels, float now)
-        {
-            uint added = lost & ~previous;
-            var newEngine = engine & ~previousEngine;
-            var newWing = wing & ~previousWing;
-            previous = lost;
-            previousEngine = engine;
-            previousWing = wing;
-            if (added != 0 || newEngine != 0 || newWing != 0)
-            {
-                until = now + 4f;
-                recent = added;
-                recentEngine = newEngine == 0 ? 0 : engine;
-                recentWing = newWing == 0 ? 0 : wing;
-            }
-            if (now >= until) return null;
-            recent &= lost;
-            recentEngine &= engine;
-            recentWing &= wing;
-            if (recent == 0) return ArgusRules.DamageBanner(recentEngine, recentWing);
-            if ((recent & (recent - 1)) != 0) return "MULTIPLE PARTS LOST";
-            int index = 0;
-            for (uint bit = recent; (bit >>= 1) != 0;) index++;
-            return labels[index];
         }
     }
 

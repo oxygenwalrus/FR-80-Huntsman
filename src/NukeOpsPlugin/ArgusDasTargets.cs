@@ -139,7 +139,7 @@ namespace NukeOps.NX
                 if (level.ocean != null && TryWaterHierarchy(level.ocean.transform)) return;
                 if (TryWaterHierarchy(level.transform)) return;
             }
-            catch { }
+            catch (Exception e) { Quiet.Note("Visor: the map's water was not found, a plain sheet is used", e); }
         }
 
         bool TryWaterTransform(Transform t)
@@ -203,6 +203,29 @@ namespace NukeOps.NX
             public int Submesh;
             public bool DoubleSided;
             public bool Skinned;
+            public LodPick Lod;         // null: not part of a level of detail
+            public int Levels;          // the levels it belongs to, one bit each
+        }
+
+        // The level of detail the game itself shows at this size on screen, so one shape is drawn per unit and not all its levels at once.
+        // Past the last level, where the game stops drawing, the last one stays: a silhouette is there to be seen.
+        sealed class LodPick
+        {
+            public LODGroup Group;
+            public float[] Heights;
+            public int Now;
+            public void Update(Vector3 camPos, float perMetre)
+            {
+                Now = 1;
+                if (Group == null) return;
+                var t = Group.transform;
+                var s = t.lossyScale;
+                float size = Group.size * Mathf.Max(Mathf.Abs(s.x), Mathf.Max(Mathf.Abs(s.y), Mathf.Abs(s.z)));
+                float height = size * perMetre / Mathf.Max(.1f, Vector3.Distance(t.TransformPoint(Group.localReferencePoint), camPos));
+                int level = 0;
+                while (level < Heights.Length - 1 && height < Heights[level]) level++;
+                Now = 1 << level;
+            }
         }
 
         sealed class TrackedUnit
@@ -210,6 +233,7 @@ namespace NukeOps.NX
             public Unit Unit;
             public int BaseSurface;
             public readonly List<PartEntry> Parts = new List<PartEntry>(16);
+            public readonly List<LodPick> Lods = new List<LodPick>(1);
         }
 
         struct BatchKey : IEquatable<BatchKey>
@@ -247,8 +271,12 @@ namespace NukeOps.NX
         readonly List<TrackedUnit> activeUnits = new List<TrackedUnit>(128);
         readonly List<Unit> staleUnits = new List<Unit>(32);
         readonly HashSet<Unit> lockedSet = new HashSet<Unit>();
+        readonly HashSet<Unit> inboundSet = new HashSet<Unit>();
+        readonly HashSet<Renderer> seenRenderers = new HashSet<Renderer>();
         readonly List<Material> matScratch = new List<Material>(8);
         readonly List<Renderer> renScratch = new List<Renderer>(32);
+        readonly List<LODGroup> lodScratch = new List<LODGroup>(4);
+        readonly Dictionary<Renderer, (LodPick pick, int levels)> lodOf = new Dictionary<Renderer, (LodPick, int)>(64);
         readonly Dictionary<BatchKey, Batch> batches = new Dictionary<BatchKey, Batch>(128);
         readonly List<Batch> activeBatches = new List<Batch>(128);
         readonly List<DirectDraw> directDraws = new List<DirectDraw>(32);
@@ -360,7 +388,7 @@ namespace NukeOps.NX
                 if (!cache.TryGetValue(u, out var entry))
                 {
                     entry = new TrackedUnit { Unit = u };
-                    CollectRenderers(u, entry.Parts);
+                    CollectRenderers(u, entry);
                     cache[u] = entry;
                 }
                 entry.BaseSurface = baseSurf;
@@ -393,17 +421,61 @@ namespace NukeOps.NX
             return ArgusDasRules.SurfaceEnemySurface;
         }
 
-        void CollectRenderers(Unit u, List<PartEntry> dst)
+        void CollectLevels(Component root, TrackedUnit entry)
         {
+            lodScratch.Clear();
+            root.GetComponentsInChildren(true, lodScratch);
+            foreach (var group in lodScratch)
+            {
+                if (!group.enabled || entry.Lods.Exists(l => l.Group == group)) continue;
+                var levels = group.GetLODs();
+                if (levels.Length < 2) continue;
+                var pick = new LodPick { Group = group, Heights = new float[levels.Length] };
+                for (int i = 0; i < levels.Length; i++)
+                {
+                    pick.Heights[i] = levels[i].screenRelativeTransitionHeight;
+                    if (levels[i].renderers == null) continue;
+                    foreach (var r in levels[i].renderers)
+                        if (r != null) lodOf[r] = (pick, lodOf.TryGetValue(r, out var had) ? had.levels | 1 << i : 1 << i);
+                }
+                entry.Lods.Add(pick);
+            }
+        }
+
+        // Which level each group shows now; the same sum as the game's, with the player's detail setting in it.
+        static float PerMetre(Camera cam) => cam.orthographic ? 1e6f
+            : .5f * QualitySettings.lodBias / Mathf.Tan(cam.fieldOfView * .5f * Mathf.Deg2Rad);
+
+        void CollectRenderers(Unit u, TrackedUnit entry)
+        {
+            var dst = entry.Parts;
             dst.Clear();
+            entry.Lods.Clear();
+            lodOf.Clear();
+            seenRenderers.Clear();
+            // The game moves the parts of a locally simulated aircraft out of its root (see CockpitScreens.cs).
+            var ac = u as Aircraft;
+            CollectLevels(u, entry);
+            if (ac != null && ac.partLookup != null)
+                foreach (var part in ac.partLookup)
+                    if (part != null && !part.IsDetached()) CollectLevels(part, entry);
+            CollectRenderers((Component)u, dst);
+            if (ac != null && ac.partLookup != null)
+                foreach (var part in ac.partLookup)
+                    if (part != null && !part.IsDetached()) CollectRenderers((Component)part, dst);
+            seenRenderers.Clear();
+        }
+
+        void CollectRenderers(Component root, List<PartEntry> dst)
+        {
             renScratch.Clear();
-            u.GetComponentsInChildren(true, renScratch);
+            root.GetComponentsInChildren(true, renScratch);
             int skipMask = (1 << PhysicsLayers.Cockpit) | (1 << PhysicsLayers.Water) | (1 << PhysicsLayers.UI)
                 | (1 << PhysicsLayers.HUD) | (1 << PhysicsLayers.Effects);
             for (int i = 0; i < renScratch.Count; i++)
             {
                 var r = renScratch[i];
-                if (r == null || (skipMask & (1 << r.gameObject.layer)) != 0) continue;
+                if (r == null || !seenRenderers.Add(r) || (skipMask & (1 << r.gameObject.layer)) != 0) continue;
                 bool skinned = r is SkinnedMeshRenderer;
                 MeshFilter mf = skinned ? null : r.GetComponent<MeshFilter>();
                 if (!skinned && (mf == null || mf.sharedMesh == null)) continue;
@@ -412,6 +484,7 @@ namespace NukeOps.NX
                 var geometry = skinned ? ((SkinnedMeshRenderer)r).sharedMesh : mf.sharedMesh;
                 if (geometry == null) continue;
                 int sections = Mathf.Min(matScratch.Count,geometry.subMeshCount);
+                lodOf.TryGetValue(r, out var lod);
                 for (int s = 0; s < sections; s++)
                 {
                     var mat = matScratch[s];
@@ -422,7 +495,9 @@ namespace NukeOps.NX
                         Filter = mf,
                         Submesh = s,
                         DoubleSided = IsDoubleSided(mat),
-                        Skinned = skinned
+                        Skinned = skinned,
+                        Lod = lod.pick,
+                        Levels = lod.levels
                     });
                 }
             }
@@ -453,9 +528,21 @@ namespace NukeOps.NX
                     if (targetList[i] != null) lockedSet.Add(targetList[i]);
             var filter = TalosIsolation.ContactMode();
 
+            // Missiles the game's own warning system reports as coming at this aircraft.
+            inboundSet.Clear();
+            if (bus != null && bus.Owns(own))
+                for (int i = 0; i < bus.Talos.Count; i++)
+                {
+                    var threat = bus.Threat(i);
+                    if (threat.IsMissile) inboundSet.Add(threat.Unit);
+                }
+            // Hades only takes missiles from the same warnings, but the list above keeps just the worst sixteen.
+            if (engaged != null) inboundSet.Add(engaged);
+            if (masked != null) inboundSet.Add(masked);
+
             GeometryUtility.CalculateFrustumPlanes(cam, frustum);
             var camPos = cam.transform.position;
-            float maxSq = MaxRange * MaxRange;
+            float maxSq = MaxRange * MaxRange, perMetre = PerMetre(cam);
 
             for (int i = 0; i < activeBatches.Count; i++) activeBatches[i].Count = 0;
             activeBatches.Clear();
@@ -474,18 +561,21 @@ namespace NukeOps.NX
                     ReferenceEquals(u, isolated),
                     lockedSet.Contains(u),
                     false,
-                    threatOnly);
+                    threatOnly,
+                    inboundSet.Contains(u));
                 if (surf == ArgusDasRules.SurfaceEnemyAir && u is Missile && ArgusVisor.PlumeFlash)
                     surf = ArgusDasRules.SurfaceMissilePlume;
                 if (surf < ArgusDasRules.SurfaceFriendly || surf >= cullBack.Length) continue;
                 if ((u.transform.position - camPos).sqrMagnitude > maxSq) continue;
 
                 var parts = entry.Parts;
+                for (int l = 0; l < entry.Lods.Count; l++) entry.Lods[l].Update(camPos, perMetre);
                 for (int p = 0; p < parts.Count; p++)
                 {
                     var part = parts[p];
+                    if (part.Lod != null && (part.Levels & part.Lod.Now) == 0) continue;
                     var r = part.Renderer;
-                    if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                    if (r == null || !r.enabled || r.forceRenderingOff || !r.gameObject.activeInHierarchy) continue;
                     if (!GeometryUtility.TestPlanesAABB(frustum, r.bounds)) continue;
                     if (part.Skinned)
                     {
@@ -505,10 +595,14 @@ namespace NukeOps.NX
                 }
             }
 
-            // Ensure critical TALOS/HADES missiles & isolated emitters render even if outside the 0.25s refresh window
-            DrawSpecialIfMissing(engaged, ArgusDasRules.SurfaceHadesEngaged, camPos, maxSq);
-            DrawSpecialIfMissing(masked, ArgusDasRules.SurfaceHadesMasked, camPos, maxSq);
-            DrawSpecialIfMissing(isolated, ArgusDasRules.SurfaceIsolatedEmitter, camPos, maxSq);
+            // Inbound missiles come from the game's own warnings, which can know one before the faction tracks it.
+            foreach (var missile in inboundSet)
+                DrawSpecialIfMissing(missile, ReferenceEquals(missile, engaged) ? ArgusDasRules.SurfaceHadesEngaged :
+                    ReferenceEquals(missile, masked) ? ArgusDasRules.SurfaceHadesMasked :
+                    ArgusVisor.PlumeFlash ? ArgusDasRules.SurfaceMissilePlume : ArgusDasRules.SurfaceEnemyAir, camPos, maxSq, perMetre);
+            // An emitter stays isolated for a while after contact is lost. Its true position is only shown while it is tracked.
+            if (isolated != null && ClassifyBase(isolated, localHq, localFaction) != ArgusDasRules.SurfaceSky)
+                DrawSpecialIfMissing(isolated, ArgusDasRules.SurfaceIsolatedEmitter, camPos, maxSq, perMetre);
 
             for (int i = 0; i < activeBatches.Count; i++)
             {
@@ -527,16 +621,23 @@ namespace NukeOps.NX
             }
         }
 
-        void DrawSpecialIfMissing(Unit u, int surf, Vector3 camPos, float maxSq)
+        void DrawSpecialIfMissing(Unit u, int surf, Vector3 camPos, float maxSq, float perMetre)
         {
-            if (u == null || u.disabled || !u.gameObject.activeInHierarchy || cache.ContainsKey(u)) return;
+            if (u == null || u.disabled || !u.gameObject.activeInHierarchy) return;
+            for (int i = 0; i < activeUnits.Count; i++)
+                if (ReferenceEquals(activeUnits[i].Unit, u)) return;   // the tracked units above already dealt with it
             if ((u.transform.position - camPos).sqrMagnitude > maxSq) return;
-            var entry = new TrackedUnit { Unit = u, BaseSurface = surf };
-            CollectRenderers(u, entry.Parts);
-            cache[u] = entry;
+            if (!cache.TryGetValue(u, out var entry))
+            {
+                entry = new TrackedUnit { Unit = u, BaseSurface = surf };
+                CollectRenderers(u, entry);
+                cache[u] = entry;
+            }
+            for (int l = 0; l < entry.Lods.Count; l++) entry.Lods[l].Update(camPos, perMetre);
             for (int p = 0; p < entry.Parts.Count; p++)
             {
                 var part = entry.Parts[p];
+                if (part.Lod != null && (part.Levels & part.Lod.Now) == 0) continue;
                 var r = part.Renderer;
                 if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
                 if (!GeometryUtility.TestPlanesAABB(frustum, r.bounds)) continue;

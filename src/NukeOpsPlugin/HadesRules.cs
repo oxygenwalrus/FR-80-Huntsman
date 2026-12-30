@@ -126,7 +126,7 @@ namespace NukeOps.NX
         public const float NotClosing = float.PositiveInfinity;
 
         // May the automatic mode run at all? (director 2026-11-15: a setting, default on; DEC-0300 b 2026-12-08: never in multiplayer)
-        //   the setting ("Automatic missile defence") off = off in every session; in a multiplayer session it is off unless the host runs the mod and allows it (Modes.MpBlocked, passed in as multiplayerSession):
+        //   the setting ("Automatic belly laser") off = off in every session; in a multiplayer session it is off unless the host runs the mod and allows it (Modes.MpBlocked, passed in as multiplayerSession):
         //   the mod registry (NOMNOM policy 4) only accepts automatic countermeasures that the host controls.
         public static bool AutoAllowed(bool setting, bool multiplayerSession) => setting && !multiplayerSession;
 

@@ -44,15 +44,27 @@ namespace NukeOps.NX
     {
         // Keep the original IDs and report/route implementations for the voice archive.
         // Only these tasks are selectable. Flight and display pages still have eight sectors.
+        // Clockwise from the top. The visor switch is in the game's radial menu, not here: it is not a fight task.
         internal static readonly WheelItem[] Tasks = {
-            WheelItem.LockThreat, WheelItem.ContactMode, WheelItem.BestWeapon,
-            WheelItem.Visor, WheelItem.ClearLocks, WheelItem.Focus
+            WheelItem.BestWeapon, WheelItem.LockThreat, WheelItem.Focus, WheelItem.ContactMode, WheelItem.ClearLocks
         };
         internal const int Count = 8;
         internal static readonly string[] Names =
         {
-            "LOCK THREAT", "HMD FILTER", "BEST WEAPON", "TAKE ME HOME", "STATUS", "VISOR LEVEL", "CLEAR LOCKS", "FOCUS THREAT"
+            "LOCK THREAT", "VIEW", "BEST WEAPON", "TAKE ME HOME", "STATUS", "VISOR ON/OFF", "CLEAR LOCKS", "HIGHLIGHT RADAR"
         };
+
+        /// <summary>How long the last highlighted task stays chosen after the stick springs back to the middle: letting go of the
+        /// stick and the button together must still count. Resting in the middle for longer cancels.</summary>
+        internal const float Linger = 0.5f;
+        internal static bool Dropped(float now, float centredSince) => now - centredSince > Linger;
+
+        /// <summary>One control for what the visor and the cockpit pages are about: everything (the automatic state), aircraft
+        /// only, ground and ships only, or the landing page.</summary>
+        internal enum View : byte { All, Air, Ground, Landing }
+        internal static View Next(View view) => (View)(((int)view + 1) % 4);
+        internal static string ViewWord(View view) => view == View.Air ? "AIR ONLY" : view == View.Ground ? "GROUND ONLY"
+            : view == View.Landing ? "LANDING" : "ALL";
 
         /// <summary>The sector pointed at (x right, y up), or -1 inside the dead zone.</summary>
         internal static int Sector(float x, float y, float deadZone, int count = Count)
@@ -88,9 +100,6 @@ namespace NukeOps.NX
         }
 
         internal enum Contacts { All, Air, Surface }
-
-        internal static Contacts Cycle(Contacts mode) =>
-            mode == Contacts.All ? Contacts.Air : mode == Contacts.Air ? Contacts.Surface : Contacts.All;
 
         internal static bool Visible(Contacts mode, bool air, bool surface, bool priority) =>
             priority || mode == Contacts.All || (mode == Contacts.Air ? air : surface);

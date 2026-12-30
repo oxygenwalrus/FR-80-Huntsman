@@ -28,7 +28,7 @@ namespace NukeOps.NX
         // ARGUS controls, listed first in the Huntsman group (ids 9248 up; no default bindings).
         internal enum Control { Wheel, LockThreat, Focus, Visor }
         static readonly string[] ControlNames={"Huntsmen_ArgusWheel","Huntsmen_ArgusLock","Huntsmen_ArgusFocus","Huntsmen_ArgusVisor"};
-        static readonly string[] ControlLabels={"Huntsman / ARGUS wheel (tap accepts)","ARGUS lock threat","ARGUS focus threat","ARGUS visor level"};
+        static readonly string[] ControlLabels={"Huntsman / ARGUS wheel (tap accepts)","ARGUS lock threat","ARGUS highlight radar","ARGUS visor on/off"};
         static readonly int[] ControlIds={-1,-1,-1,-1};
 
         internal static bool Held(Control control) => Read(control,false);

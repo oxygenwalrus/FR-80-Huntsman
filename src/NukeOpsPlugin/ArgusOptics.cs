@@ -94,7 +94,8 @@ namespace NukeOps.NX
         static ConfigEntry<MfdMode> mfdMode;
         static ConfigEntry<KeyCode> settingsKey;
         static ConfigEntry<float> brightness,contrast,walls,minPixels,clarity,windowDetail;
-        static ConfigEntry<bool> adaptive,depthCull,plumeFlash,samMask,synthDeck;
+        static ConfigEntry<bool> adaptive,depthCull,plumeFlash,synthDeck;
+        static readonly ConfigEntry<bool> samMask=null;     // withdrawn, see ConfigureOptics
         static ConfigEntry<int> targetRate;
         readonly ArgusLiner linerProbe=new ArgusLiner();
         readonly ArgusQuality quality=new ArgusQuality();
@@ -104,7 +105,7 @@ namespace NukeOps.NX
         Text settingsTitle;
         static readonly string[] titles={"QUICK SETTINGS","DISPLAY","TERRAIN & NIGHT","PERFORMANCE"};
         static readonly int[][] pages={
-            new[]{21,2,0,1,4,3}, new[]{5,6,7,8,9,20}, new[]{10,11,12,13,14}, new[]{15,16,17,18,19}
+            new[]{21,2,0,1,4,3}, new[]{5,6,7,9,20}, new[]{10,11,12,13,14}, new[]{15,16,17,18,19}
         };
         bool adjusting;
         float refreshPanel;
@@ -121,7 +122,9 @@ namespace NukeOps.NX
             clarity=Range("Optics clarity",.75f,0,1,"Local micro-sharpening and fog-piercing terrain ridge/building reconstruction.");
             windowDetail=Range("Window detail",.75f,.5f,1,"Resolution and model detail of the see-through window, which renders the outside world a second time. Lower is faster and softer; 1 is full detail.");
             plumeFlash=c.Bind(Optics,"Missile plume flash",true,"Highlight hot tracked missile plumes and draw EODAS directional launch rings through the airframe.");
-            samMask=Modes.Shared(c.Bind(Optics,"SAM threat mask",false,"Overlay terrain line-of-sight threat shading for tracked SAM emitters (exposed ground vs masked valleys)."), "sammask");
+            // Withdrawn until it traces real line of sight. It only compares heights, so ground in plain view of a hilltop site was
+            // painted green (safe). Unbound, SamMask reads false and nothing is drawn. To bring it back, bind it and restore row 8.
+            // Its settings key was "SAM threat mask", its shared id "sammask".
             synthDeck=c.Bind(Optics,"Synthetic deck",true,"Project a synthetic carrier/runway deck outline through fog, night and the cockpit floor in LDG mode.");
             settingsKey=c.Bind(Optics,"Visor settings",KeyCode.F9,"Open or close the cockpit settings page. Arrows edit, Enter changes page.");
             brightness=Range("Night gain",1,.5f,2,"Brightness of night imagery.");
@@ -214,7 +217,7 @@ namespace NukeOps.NX
                 case 5: feather.Value=Mathf.Min(Radius-1,Mathf.Min(Radius-1,feather.Value)+d); break;
                 case 6: Step(outlines,.05f); break;
                 case 7: plumeFlash.Value=!plumeFlash.Value; break;
-                case 8: samMask.Value=!samMask.Value; break;
+                case 8: if (samMask!=null) samMask.Value=!samMask.Value; break;
                 case 9: synthDeck.Value=!synthDeck.Value; break;
                 case 10: Step(contour,.05f); break;
                 case 11: Step(contrast,.05f); break;
@@ -230,14 +233,6 @@ namespace NukeOps.NX
             }
         }
         internal bool LocalPanel => bus != null && bus.Owns(ac) && !pressed && !layoutPressed;
-        internal string NextLayout => "NEXT " + (PilotLayout)(((int)bus.Layout+1)%4);
-        internal string ChangeLayout(bool manual)
-        {
-            bus.LayoutSelected = manual;
-            bus.Layout = manual ? (PilotLayout)(((int)bus.Layout+1)%4) : PilotLayout.NAV;
-            refresh = 0;
-            return manual ? "LAYOUT " + bus.Layout : "AUTO LAYOUT";
-        }
 
         bool neutral;
         internal bool MenuEditing { get; private set; }

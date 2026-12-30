@@ -127,15 +127,18 @@ namespace NukeOps.NX
             return true;
         }
 
+        void ReadyRun()
+        {
+            if (runOwner == aircraft) return;
+            runOwner = aircraft;
+            runGround = new GroundGrid(RunGroundHeight);
+            runUntil = 0f;
+        }
+
         // Always score the primary first so that its escape bit and heading agree with the HUD.
         RunRules.Plan Outrun(Missile primary, Vector3 origin, Vector3 velocity, float now, Missile[] sorted, int count)
         {
-            if (runOwner != aircraft)
-            {
-                runOwner = aircraft;
-                runGround = new GroundGrid(RunGroundHeight);
-                runUntil = 0f;
-            }
+            ReadyRun();
             bool changed = runMembers[0] != primary;
             runMembers[0] = primary;
             int size = 1;

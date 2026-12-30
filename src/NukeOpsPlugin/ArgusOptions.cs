@@ -12,7 +12,7 @@ namespace NukeOps.NX
         static ConfigEntry<bool> enabled, wheel, shoot, markers, missileCues, groundWarnings, guides, ordnance, declutter, cockpitOnly,
             missileCalls, groundCalls, flightCalls, systemCalls, shootCall, contactCalls, weaponCalls, replyCalls, advisoryCalls, laserSound, clicks, replace, yield;
         static bool? voiceMod;
-        const string Crew = "A.R.G.U.S. Copilot";
+        internal const string Crew = "A.R.G.U.S. Copilot";
         static ConfigEntry<CrewStyle> style;
         static ConfigEntry<bool> concise, context, milestones, degraded, subtitles, ambient, suppress, pages, urgency;
         internal static CrewStyle Style => style?.Value ?? CrewStyle.Professional;
@@ -46,7 +46,7 @@ namespace NukeOps.NX
 
             shoot = Modes.Shared(On(config, Visor, "Shoot cue and engagement card", "SHOOT / IN RANGE, the launch-zone ladder and the off-boresight target card."), "shoot");
             markers = Modes.Shared(On(config, Visor, "Threat markers", "Emitter bracket, off-screen threat chevrons and last-known positions."), "markers");
-            missileCues = Modes.Shared(On(config, Visor, "Missile defence cues", "Missile closing clock, FLARE / JAM word, the BREAK roll guide, the notch gates and the Hades roll / turn guide."), "missile");
+            missileCues = Modes.Shared(On(config, Visor, "Missile defence cues", "Missile closing clock, the button to press (POP FLARES / ENGAGE JAMMER), the BREAK roll guide, the notch gates, the laser roll / turn guide and the line that says what the automatic defences are doing."), "missile");
             groundWarnings = On(config, Visor, "Ground warnings", "PULL UP and TERRAIN on the visor.");
             guides = Off(config, Visor, "Laser, notch and landing guides", "The landing tunnel. (The notch gates and Hades guides are under Missile defence cues.)");
             ordnance = Off(config, Visor, "Own missile status", "The word about your own missiles in flight (crank, support, turn away).");

@@ -68,6 +68,7 @@ namespace NukeOps.NX
         internal float MoveHeading, MoveSeconds, RingKm;
         internal RunRules.Answer RunAnswer;
         internal float RunWait, ThreatSeconds;
+        internal string Shared;             // a move against several missiles: "  BEATS 2/2" and who has the rest; null for one
         internal bool Hot, ShooterSemiActive;
         internal Unit Shooter;              // who fired the soonest missile, when their launch was seen
         internal int Defeated;              // missiles just beaten
@@ -128,9 +129,10 @@ namespace NukeOps.NX
 
         static void ConfigureTactics(ConfigFile config)
         {
-            autoIsolation = Modes.Shared(config.Bind(Section, "Auto Threat Isolation", false, "Dim clutter around a tracking or guiding emitter."), "isolate");
+            // A new key, so the old default "off" saved under "Auto Threat Isolation" does not carry over.
+            autoIsolation = Modes.Shared(config.Bind(Section, "Automatic radar highlight", true, "When an enemy radar tracks you or guides a missile at you, mark it on the visor. It only marks: nothing else is hidden and your locks are not steered. Highlight radar (the task wheel or its key) does that."), "isolate");
             ReticlePriority = config.Bind(Section, "Reticle Emitter Priority", true, "Favor an isolated emitter in the manual lock reticle.");
-            focus = config.Bind(Section, "Threat Isolation Focus Key", KeyCode.None, "Toggle focus on a known emitter.");
+            focus = config.Bind(Section, "Threat Isolation Focus Key", KeyCode.None, "Highlight radar on and off: mark the most dangerous enemy radar and quiet the rest of the visor.");
             designate = config.Bind(Section, "WSO Quick-Designate Key", KeyCode.None, "Designate an observed emitter in single player.");
         }
 
@@ -334,7 +336,7 @@ namespace NukeOps.NX
             AddKnownContacts(ref next, origin);
             var emitter = next.Emitter;
             bool tracked = emitter.Stage >= ThreatStage.Track;
-            if (focusPressed) isolation.Toggle(previous.Isolation, emitter.Unit != null);
+            if (focusPressed) isolation.Toggle(previous.Manual, emitter.Unit != null);     // a radar marked by itself is taken over, not switched off
             // Manual focus stays on the unit the pilot chose while it is alive and tracked; a new emitter does not take it.
             bool pinned = isolation.Manual && previous.Manual && anchor.Unit != null && !anchor.Unit.disabled
                 && Refresh(ref anchor, origin);
@@ -370,6 +372,7 @@ namespace NukeOps.NX
                 next.PreferredNotch = TalosRules.Notch(notchBearing, heading, out next.NotchLeft, out next.NotchRight,
                     previous.Notch ? previous.PreferredNotch : float.NaN);
             Defence(ref next, heading, origin);
+            ReadDefences();
             Emit(ArgusCueId.TalosEmitterDown, previous.Isolation && next.Isolation && previous.Isolated.Unit != null
                 && previous.Isolated.Unit.disabled, ArgusSeverity.Info, previous.Isolated, heading, now);
             Talos = next;
@@ -648,8 +651,8 @@ namespace NukeOps.NX
             storeInfo[index] = info;
             var label = Match(info)?.label ?? (info.shortName ?? info.weaponName ?? "STORE").ToUpperInvariant();
             storeLabels[index] = label;
-            storePrompts[index] = "SWP -> " + label;
-            storeBanners[index] = "ARGUS: " + storePrompts[index];
+            storePrompts[index] = "BEST WEAPON: " + label;
+            storeBanners[index] = "ARGUS: USE " + label;            // the cockpit strip is too narrow for the visor's words
         }
 
         internal string CounterFireWeapon(TalosThreat emitter)
@@ -690,7 +693,7 @@ namespace NukeOps.NX
             else if (engaging) ArgusRules.Banner(ref state, EngagingBanner, ArgusSeverity.Info);
         }
 
-        // "TALOS: 2X MSL - SATURATED"
+        // "TALOS: 2X MSL - LASER TOO LATE"
         string SaturatedText(int missiles)
         {
             int count = Math.Min(missiles, 9);

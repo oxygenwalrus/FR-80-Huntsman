@@ -30,9 +30,9 @@ namespace NukeOps.NX
     {
         readonly FcsParams clean = new FcsParams();
         readonly List<(UnitPart part, int zone)> parts = new List<(UnitPart, int)>();
-        readonly float[] loss = new float[31];
+        readonly float[] loss = new float[DamageRules.Count];
         int observed;
-        float sample, left, right, engine, structure, leading, phase;
+        float sample, left, right, engine, structure, strength, leading, phase;
         internal float Sensor, Trim, Rate = 1, Slide, MaxAlpha, MaxG, Corner, Alpha, G, Split;
         internal string Law = "NORM";
         const float ReadyThreshold=.8f, FullSpeed=70, FadeSpeed=175, Cutoff=200;
@@ -71,7 +71,7 @@ namespace NukeOps.NX
                 foreach (var part in ac.partLookup)
                 {
                     if (part == null) continue;
-                    int z = HuntsmenScreenLogic.ZoneOfPart(part.name);
+                    int z = DamageRules.PartOf(part.name);
                     if (z >= 0 && z != 2 && !parts.Contains((part,z))) parts.Add((part, z));
                 }
             }
@@ -83,9 +83,11 @@ namespace NukeOps.NX
             Assess(loss);
         }
 
+        const int Surfaces = 24;     // DamageRules.Parts: from here the elevons and tiperons, left and right in turn
         internal void Assess(float[] d)
         {
             left = right = leading = 0;
+            float liftLeft = 0, liftRight = 0;      // the same, but for what the wing can carry: sets the G and angle-of-attack limits
             for (int i = 10; i < 30; i += 2)
             {
                 float weight = i == 10 || (i >= 18 && i < 24) ? .45f : 1;
@@ -93,8 +95,14 @@ namespace NukeOps.NX
                 // Compound independent surface losses, with diminishing headroom.
                 left += (1-left)*weight*Mathf.Clamp01(d[i]);
                 right += (1-right)*weight*Mathf.Clamp01(d[i+1]);
+                // An elevon or tiperon is control, not lift: 5 to 9 % of the wing's area. The wing still carries nearly the same G and angle of attack
+                // without one, and a fifth less without all three (they are 21 % of it).
+                float lift = i >= Surfaces ? .2f : weight;
+                liftLeft += (1-liftLeft)*lift*Mathf.Clamp01(d[i]);
+                liftRight += (1-liftRight)*lift*Mathf.Clamp01(d[i+1]);
             }
             structure = Mathf.Max(left, right);
+            strength = Mathf.Max(liftLeft, liftRight);
             // An aft-section loss also removes part of the tail. Keep the primary
             // engine's damage authoritative and avoid counting the same loss twice.
             float port = Mathf.Max(d[6], .5f*d[8]);
@@ -129,12 +137,13 @@ namespace NukeOps.NX
             float damage = Mathf.Max(Mathf.Max(structure,leading),Mathf.Max(engine,Sensor));
             float assisted = assist ? window * Mathf.Clamp01(1 - 4 * damage) : 0;
             Split = (Slide + .3f * assisted) * Mathf.InverseLerp(25, 32, alpha);
-            float margin = 1 - .32f * structure - .17f * leading;
+            // The lost surface itself still counts in full above: no post-stall and no assisted extra angle with uneven controls.
+            float margin = 1 - .32f * strength - .17f * leading;
             p.alphaMax = clean.alphaMax * margin + extraAlpha * assisted;
             p.alphaMaxOff = Mathf.Lerp(clean.alphaMaxOff * margin, 66, Slide);
             p.alphaPush = clean.alphaPush * (1 - .72f * Slide * Mathf.InverseLerp(0, 15, alpha));
             p.alphaPredict = clean.alphaPredict * (1 - .65f * Slide * Mathf.InverseLerp(0, 15, alpha));
-            GCapacity = 1 - .42f * structure;
+            GCapacity = 1 - .42f * strength;
             p.nPos = clean.nPos * GCapacity;
             p.onsetPerSec = clean.onsetPerSec * Rate;
             p.ffGain = clean.ffGain * (Law == "DIRECT" ? .15f : Law == "DEGD" ? .6f : 1);

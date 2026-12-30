@@ -38,7 +38,7 @@ namespace NukeOps.NX
 
         /// <summary>The game's HMD text size on the 1080-high ARGUS root (20 at the default setting).</summary>
         internal static int VisorSize(float k = 1f) =>
-            Mathf.Max(8, Mathf.RoundToInt(VisorSetting * GameTextScale * k));
+            Mathf.Max(8, Mathf.RoundToInt(VisorSetting * GameTextScale * k * (HuntsmanPhysicalHud.Active ? 1.2f : 1f)));
 
         internal static float VisorSetting => HuntsmanPhysicalHud.Active ? 40f * HuntsmanPhysicalHud.TextScale : Mathf.Clamp(PlayerSettings.hmdTextSize,16f,80f);
 

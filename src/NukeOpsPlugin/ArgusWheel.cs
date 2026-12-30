@@ -170,7 +170,7 @@ namespace NukeOps.NX
             switch (button.Update(held, now, hold))
             {
                 case WheelEvent.Tap:
-                    if (cancelled || bus.Defending || !TalosBus.Overlay.Value) break;
+                    if (cancelled || bus.Defending || !TalosBus.VisorOn) break;
                     if (capturedOffer == "HUSH ALARM" && hushKey.Value == KeyCode.None && ArgusAudio.Hush()) bus.Hushed();
                     else if (pressOwner != bus || capturedOffer == "HUSH ALARM") break;
                     else if (capturedSuggestion == bus.Suggested()) bus.Accept();
@@ -186,6 +186,7 @@ namespace NukeOps.NX
                     int choice = selected;
                     Close();
                     if (choice >= 0) bus.Do(ArgusWheelRules.Tasks[choice]);
+                    else bus.MenuMessage("NOTHING CHOSEN", true);
                     break;
             }
             if (button.Open) Point(now);
@@ -225,7 +226,7 @@ namespace NukeOps.NX
                 }
                 else if (Browsing && PlayerSettings.radialControl == 0)
                 {
-                    if (now - centredSince > .06f) selected = -1;
+                    if (ArgusWheelRules.Dropped(now, centredSince)) selected = -1;
                 }
                 else
                 {
@@ -236,7 +237,7 @@ namespace NukeOps.NX
                         selected = ArgusWheelRules.Sector(pointer.x, pointer.y, 0.45f, SectorCount);
                         centredSince = now;
                     }
-                    else if (PlayerSettings.radialControl == 0 && pointer == Vector2.zero && now - centredSince > .6f)
+                    else if (PlayerSettings.radialControl == 0 && pointer == Vector2.zero && ArgusWheelRules.Dropped(now, centredSince))
                         selected = -1;                                                   // stick left centred: cancel
                 }
             }
@@ -254,7 +255,7 @@ namespace NukeOps.NX
             {
                 if (Browsing) help.text = PlayerSettings.radialControl >= 2
                     ? "Left/right   Browse     Down   Clear     Radial Menu   Select"
-                    : "Hold Radial Menu, point and release    /    Centre to cancel";
+                    : "Hold Radial Menu, point and release    /    Rest in the middle to cancel";
                 ringFrame.color = new Color(normal.r, normal.g, normal.b, 0.55f);
                 hubPlate.color = new Color(0f, 0.03f, 0.025f, Browsing ? .92f : .52f);
                 if (drawnCount != SectorCount) Arrange(SectorCount);
@@ -289,8 +290,7 @@ namespace NukeOps.NX
                 {
                     var suggestion = bus.Suggested();
                     centre.text = "TAP";
-                    centreDetail.text = hushKey.Value == KeyCode.None && ArgusAudio.Nagging ? "HUSH ALARM"
-                        : ArgusWheelRules.Word(suggestion);
+                    centreDetail.text = hushKey.Value == KeyCode.None && ArgusAudio.Nagging ? "HUSH ALARM" : Offer(bus, suggestion);
                     if (Browsing)
                     {
                         centre.text = PageTitle();
@@ -303,9 +303,10 @@ namespace NukeOps.NX
                 centreDetail.color = new Color(centre.color.r, centre.color.g, centre.color.b, 0.85f);
             }
             bool defending = bus.Defending;
-            bool said = !IsOpen && !defending && !ConfigOpen && now < bus.ToastUntil;
+            // The answer to the pilot's own order shows in a missile fight too, unless the "defeated" note has the place.
+            bool said = !IsOpen && !ConfigOpen && now < bus.ToastUntil && (!defending || (bus.ToastAnswers && now >= bus.NoteUntil));
             bool available = !said && !IsOpen && !defending && !ConfigOpen && ArgusOptions.Enabled
-                && ArgusOptions.Wheel && TalosBus.Overlay.Value && bus.State.Mode != ArgusMode.Standby
+                && ArgusOptions.Wheel && TalosBus.VisorOn && bus.State.Mode != ArgusMode.Standby
                 && now >= bus.ReportUntil && !HuntsmenRadarMap.TypingInField() && !GameWheelUp();
             shownOffer = available && hushKey.Value == KeyCode.None && ArgusAudio.Nagging ? "HUSH ALARM" : null;
             if (!available || shownOffer != null) { shownSuggestion = Suggestion.None; nextPreview = 0; }
@@ -326,7 +327,7 @@ namespace NukeOps.NX
             toast.enabled = toastPlate.enabled = said || offer;
             if (said || offer)
             {
-                toast.text = offer ? "[" + offerKey + "]  " + (shownOffer ?? ArgusWheelRules.Word(shownSuggestion)) : bus.ToastText;
+                toast.text = offer ? "[" + offerKey + "]  " + (shownOffer ?? Offer(bus, shownSuggestion)) : bus.ToastText;
                 toast.color = !offer && bus.ToastRefused ? ArgusStyle.Caution : normal;
                 var at = new Vector2(0f, -0.235f * half.y);
                 toast.rectTransform.anchoredPosition = toastPlate.rectTransform.anchoredPosition = at;
@@ -344,6 +345,14 @@ namespace NukeOps.NX
                 reportPlate.color = new Color(0f, 0.03f, 0.025f, 0.48f);
                 reportPlate.rectTransform.sizeDelta = new Vector2(report.preferredWidth + 24f, report.preferredHeight + 14f);
             }
+        }
+
+        // "BEST WEAPON: LONGSPEAR": what a tap would do, by name.
+        static string Offer(TalosBus bus, Suggestion suggestion)
+        {
+            string what = suggestion == Suggestion.BestWeapon ? bus.Preview(WheelItem.BestWeapon)
+                : suggestion == Suggestion.LockThreat ? bus.Preview(WheelItem.LockThreat) : null;
+            return ArgusWheelRules.Word(suggestion) + (what != null ? ": " + what : "");
         }
 
         static RectTransform Node(Transform parent, string name, float w, float h)
@@ -439,17 +448,18 @@ namespace NukeOps.NX
         internal string ToastText { get; private set; }
         internal float ToastUntil { get; private set; }
         internal bool ToastRefused { get; private set; }
+        internal bool ToastAnswers { get; private set; }        // it answers the pilot's own order (not a remark)
+        internal float NoteUntil { get; set; }                  // the visor's note line is in the toast's place until then (ArgusHmd.DrawNote)
         internal string ReportText { get; private set; }
         internal float ReportUntil { get; private set; }
         bool homeRequested, focusRequest;
-
-        static readonly string[] visorNow = { "NOW FULL", "NOW COMBAT", "NOW STANDBY" };    // ArgusMode order
 
         internal bool Flies(Aircraft ac) => ac != null && ac == aircraft;
 
         void ClearTasks()
         {
             homeRequested = focusRequest = false;
+            asked = null;
             ToastUntil = ReportUntil = 0f;
         }
 
@@ -506,17 +516,17 @@ namespace NukeOps.NX
 
         internal string Unavailable(WheelItem item)
         {
-            if (State.Mode == ArgusMode.Standby && item != WheelItem.ContactMode && item != WheelItem.Visor && item != WheelItem.Status && item != WheelItem.ClearLocks)
-                return "VISOR IS OFF";
+            if (State.Mode == ArgusMode.Standby && item != WheelItem.ContactMode && item != WheelItem.Status && item != WheelItem.ClearLocks)
+                return "ARGUS IS OFF";
             switch (item)
             {
                 case WheelItem.LockThreat:
                     return Multiplayer ? "SINGLE PLAYER ONLY" : LockableThreat() == null ? "NO RADAR ON YOU" : null;
                 case WheelItem.ContactMode: return TalosIsolation.CanCycle ? null : "HUD UNAVAILABLE";
-                case WheelItem.BestWeapon: return PrimaryLock == null ? "NO TARGET" : null;
+                case WheelItem.BestWeapon: return PrimaryLock == null ? "LOCK A TARGET FIRST" : null;
                 case WheelItem.Home: return !homeRequested && !hadNav ? "NO RECOVERY FIELD" : State.RtbActive && !homeRequested ? "ROUTE ALREADY SHOWN" : null;
                 case WheelItem.ClearLocks: return PrimaryLock == null ? "NO LOCKS" : null;
-                case WheelItem.Focus: return !Talos.Isolation && Talos.Emitter.Unit == null ? "NO EMITTER" : null;
+                case WheelItem.Focus: return !TalosBus.VisorOn ? "VISOR IS HIDDEN" : !Talos.Manual && Talos.Emitter.Unit == null ? "NO RADAR FOUND" : null;
                 default: return null;
             }
         }
@@ -527,11 +537,11 @@ namespace NukeOps.NX
             switch (item)
             {
                 case WheelItem.LockThreat: var threat = LockableThreat(); return threat != null ? Code(threat) : null;
-                case WheelItem.ContactMode: return TalosIsolation.FilterPreview;
+                case WheelItem.ContactMode: return TalosIsolation.ViewPreview;
                 case WheelItem.BestWeapon: return State.RecommendedWeapon;    // it picks for the lock
                 case WheelItem.Home: return homeRequested ? "HIDE ROUTE" : "SHOW ROUTE";
-                case WheelItem.Visor: return visorNow[(int)State.Mode];
-                case WheelItem.Focus: return Talos.Isolation ? "OFF" : "ON";
+                case WheelItem.Visor: return VisorOn ? "HIDE THE VISOR" : "SHOW THE VISOR";
+                case WheelItem.Focus: return Talos.Manual ? "TURN OFF" : Alive(Talos.Emitter.Unit) ? Named(Talos.Emitter.Unit) : null;
                 default: return null;
             }
         }
@@ -548,8 +558,8 @@ namespace NukeOps.NX
                     if (Lock(threat)) Said("LOCKED " + Named(threat), false, Tone.Locked);
                     else Said("NOT ON YOUR HUD", true, Tone.Unable);
                     break;
-                case WheelItem.ContactMode: Said(TalosIsolation.CycleFilter(), false); break;
-                case WheelItem.BestWeapon: BestWeapon(hud); break;
+                case WheelItem.ContactMode: Said(TalosIsolation.CycleView(), false); break;
+                case WheelItem.BestWeapon: BestWeapon(); break;
                 case WheelItem.Home:
                     if (!homeRequested && !hadNav) { Said("NO RECOVERY FIELD", true, Tone.Unable); break; }
                     homeRequested = !homeRequested;
@@ -557,16 +567,15 @@ namespace NukeOps.NX
                     break;
                 case WheelItem.Status: Report(); break;
                 case WheelItem.Visor:
-                    mode.Value = ArgusRules.Next(mode.Value);
-                    Said("VISOR " + mode.Value.ToString().ToUpperInvariant(), false,       // switched off: nothing is said
-                        mode.Value == ArgusMode.Full ? Tone.VisorFull : mode.Value == ArgusMode.Combat ? Tone.VisorCombat : (Tone?)null);
+                    SwitchVisor(!VisorOn);
+                    Said(VisorOn ? "VISOR ON" : "VISOR HIDDEN - DEFENCES STILL WORK", false, VisorOn ? Tone.VisorFull : (Tone?)null);
                     break;
                 case WheelItem.ClearLocks:
                     hud.DeselectAll(true);
                     Said("LOCKS CLEARED", false, Tone.Cleared);
                     break;
                 case WheelItem.Focus:
-                    Said(Talos.Isolation ? "FOCUS OFF" : "FOCUS ON", false, Talos.Isolation ? Tone.FocusOff : Tone.FocusOn);
+                    Said(Talos.Manual ? "HIGHLIGHT OFF" : "HIGHLIGHTING " + Named(Talos.Emitter.Unit), false, Talos.Manual ? Tone.FocusOff : Tone.FocusOn);
                     focusRequest = true;
                     break;
             }
@@ -579,6 +588,7 @@ namespace NukeOps.NX
         {
             ToastText = text;
             ToastRefused = refused;
+            ToastAnswers = true;
             ToastUntil = Time.unscaledTime + 2.2f;
             ArgusAudio.Click(refused ? Tone.Deny : Tone.Accept);
             if (reply.HasValue) ArgusAudio.Reply(reply.Value);
@@ -594,7 +604,7 @@ namespace NukeOps.NX
             return weapons.GetTargetList().Contains(unit);
         }
 
-        void BestWeapon(CombatHUD hud)
+        void BestWeapon()
         {
             var target = PrimaryLock;
             var weapons = aircraft.weaponManager;
@@ -604,10 +614,42 @@ namespace NukeOps.NX
             if (store == null) { Said("NOTHING LOADED FITS", true, Tone.Unable); return; }
             CacheStore(store);
             string label = storeLabels[store.Number];
-            if (weapons.currentWeaponStation == store) { Said("ALREADY " + label, false, Tone.Selected); return; }
+            string far = WeaponPriority(store, target, distance) <= 1 ? " - OUT OF RANGE" : "";
+            var now = weapons.currentWeaponStation;
+            // The same missile on another station is the same weapon: switching rails would look like nothing happened.
+            if (now == store || (now != null && now.WeaponInfo == store.WeaponInfo && now.Ammo > 0)) { Said("ALREADY ON " + label + far, false, Tone.Selected); return; }
+            asked = store;
+            askedLabel = label + far;
+            askedUntil = Time.unscaledTime + (Multiplayer ? 1.5f : 0.7f);
             aircraft.SetActiveStation((byte)store.Number);
-            if (hud != null) hud.ShowWeaponStation(store);
-            Said("SELECTED " + label + (WeaponPriority(store, target, distance) <= 1 ? " - OUT OF RANGE" : ""), false, Tone.Selected);
+            CheckStation();
+        }
+
+        // The game changes station by a network message, even alone, so SELECTED is only said once the station really is the one
+        // asked for. When it is not, the pilot is told what is still selected, and the game's weapon display is left alone.
+        WeaponStation asked;
+        string askedLabel;
+        float askedUntil;
+
+        void CheckStation()
+        {
+            if (asked == null) return;
+            var now = aircraft.weaponManager != null ? aircraft.weaponManager.currentWeaponStation : null;
+            if (now == asked)
+            {
+                var hud = SceneSingleton<CombatHUD>.i;
+                if (hud != null) hud.ShowWeaponStation(asked);
+                Said("SELECTED " + askedLabel, false, Tone.Selected);
+            }
+            else if (Time.unscaledTime < askedUntil) return;
+            else
+            {
+                string still = "NOTHING";
+                if (now?.WeaponInfo != null) { CacheStore(now); still = storeLabels[now.Number]; }
+                Plugin.Log.LogWarning($"ARGUS best weapon: asked for station {asked.Number} ({askedLabel}), the game stayed on {(now != null ? now.Number.ToString() : "none")} ({still})");
+                Said("DID NOT SWITCH - STILL " + still, true, Tone.Unable);
+            }
+            asked = null;
         }
 
         readonly string[] reportStores = new string[8];
@@ -636,12 +678,8 @@ namespace NukeOps.NX
                 }
                 reportRounds[at] += stations[i].Ammo;
             }
-            var damaged = ArgusRules.DamageBanner(engineFailed, wingCritical);
-            if (damaged != null) damaged = damaged.Replace(" - RTB", "");
-            int lost = 0;
-            for (uint bits = lostParts; bits != 0; bits &= bits - 1) lost++;
-            string hades = Talos.Hades == TalosHadesStatus.Off ? "HADES OFF" : Talos.Hades == TalosHadesStatus.LowCap ? ArgusRules.HadesLowCap : "HADES ON";
-            ReportText = ArgusWheelRules.Status(kg, capacity, kg <= Reserve && capacity > 0, damaged, lost,
+            string hades = Talos.Hades == TalosHadesStatus.Off ? "LASER OFF" : Talos.Hades == TalosHadesStatus.LowCap ? ArgusRules.HadesLowCap : "LASER ON";
+            ReportText = ArgusWheelRules.Status(kg, capacity, kg <= Reserve && capacity > 0, airframe?.Text(4), 0,
                 reportStores, reportRounds, count, State.Mode == ArgusMode.Standby ? null : hades);
             if (State.Mode != ArgusMode.Standby) ReportText += FlightSummary();
             ReportUntil = Time.unscaledTime + 6f;

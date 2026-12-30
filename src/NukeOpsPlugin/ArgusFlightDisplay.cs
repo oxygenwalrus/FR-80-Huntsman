@@ -152,7 +152,7 @@ namespace NukeOps.NX
             var manager = SceneSingleton<CameraStateManager>.i;
             var camera = manager != null ? manager.mainCamera : null;
             var combat = SceneSingleton<CombatHUD>.i;
-            if (ArgusOptions.Compact || !TalosBus.Overlay.Value || center == null || camera == null || combat == null ||
+            if (ArgusOptions.Compact || !TalosBus.VisorOn || center == null || camera == null || combat == null ||
                 !combat.isActiveAndEnabled || !TalosBus.VisorAllowed() || (bus != null && bus.Defending))
             {
                 HideVisor();

@@ -2,7 +2,7 @@ using System;
 
 namespace NukeOps.NX
 {
-    // What ARGUS uses by itself and when (option "Auto flares and jammer", ArgusAutoCm.cs). The timing is the FLARES / JAM
+    // What ARGUS uses by itself and when (option "Automatic flares and jammer", ArgusAutoCm.cs). The timing is the FLARES / JAM
     // cue's own (ArgusGuides.MissileCue). tools/tests/test_argus_autocm.py compiles this file with ArgusGuides.cs.
     internal enum Decoy : byte { None, Flare, Jam }
 

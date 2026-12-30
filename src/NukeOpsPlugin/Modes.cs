@@ -20,6 +20,8 @@ namespace NukeOps.NX
         const float Every = 2f, Refresh = 10f;
 
         static ConfigEntry<bool> vanilla, share, allow, seeThrough;
+        static ConfigEntry<AutoLevel> automatic;
+        static readonly HashSet<ConfigEntry<bool>> automation = new HashSet<ConfigEntry<bool>>();
         static readonly Dictionary<ConfigEntry<bool>, string> ids = new Dictionary<ConfigEntry<bool>, string>();
         static readonly Dictionary<string, bool> host = new Dictionary<string, bool>();
         static bool hostAllows, multiplayer, hosting;
@@ -42,7 +44,28 @@ namespace NukeOps.NX
         {
             if (entry == null) return !Vanilla;
             bool? theirs = ids.TryGetValue(entry, out var id) && host.TryGetValue(id, out var v) ? v : (bool?)null;
-            return ModeRules.Effective(entry.Value, Vanilla, theirs);
+            return ModeRules.Effective(Own(entry), Vanilla, theirs);
+        }
+
+        // What this player chose: the entry itself, or for an automatic defence what "Automatic defences" makes of it.
+        static bool Own(ConfigEntry<bool> entry) => ModeRules.Own(entry.Value, automation.Contains(entry), Automatic);
+
+        /// <summary>The one switch over the automatic defences.</summary>
+        internal static AutoLevel Automatic
+        {
+            get => automatic?.Value ?? AutoLevel.Custom;
+            set { if (automatic != null) automatic.Value = value; }
+        }
+
+        /// <summary>Joined to a host whose choices count for everyone.</summary>
+        internal static bool HostSets => host.Count > 0;
+
+        /// <summary>A switch for something ARGUS does by itself: "Automatic defences" is over it, and the host's choice applies.</summary>
+        internal static ConfigEntry<bool> Automation(ConfigEntry<bool> entry, string id)
+        {
+            if (entry != null && automation.Add(entry))
+                entry.SettingChanged += (s, e) => { if (ModeRules.StepsAside(Automatic, entry.Value)) Automatic = AutoLevel.Custom; };
+            return Shared(entry, id);
         }
 
         // Joined to somebody else's game (any kind of server).
@@ -50,7 +73,7 @@ namespace NukeOps.NX
 
         // The value of a switch that only the server's game acts on.
         internal static bool ReadServerSide(ConfigEntry<bool> entry)
-            => ModeRules.ServerSide(entry.Value, Vanilla, ids.TryGetValue(entry, out var id) && host.TryGetValue(id, out var v) ? v : (bool?)null, Joined);
+            => ModeRules.ServerSide(Own(entry), Vanilla, ids.TryGetValue(entry, out var id) && host.TryGetValue(id, out var v) ? v : (bool?)null, Joined);
 
         // A switch the host's choice applies to for everyone.
         internal static ConfigEntry<bool> Shared(ConfigEntry<bool> entry, string id)
@@ -65,6 +88,8 @@ namespace NukeOps.NX
         {
             vanilla = config.Bind(Quick, "I like Nuclear Option", false,
                 "Flies the Huntsman as close to a stock aircraft as possible: no ARGUS or TALOS, no automation, no see-through visor, the game's own screens and HUD. The jet and its weapons are unchanged. Your other settings are kept and return when you untick this.");
+            automatic = config.Bind(Quick, "Automatic defences", AutoLevel.All,
+                "Belly laser, towed decoy, flares and jammer, and the DIRCM turrets. All: ARGUS works all four for you. Off: none of them, you press everything. Custom: each as its own switch below says; switching one of them off picks this for you. Online they only work if the host allows automation.");
             share = config.Bind(Host, "Everyone uses my settings", true,
                 "When you host: players who joined use your choices for the big gameplay switches (ARGUS and TALOS, automation, combat aids). Keys, sounds and picture settings stay their own. Does nothing when you are not the host.");
             allow = config.Bind(Host, "Allow automation in multiplayer", false,
@@ -72,6 +97,7 @@ namespace NukeOps.NX
             seeThrough = Shared(config.Bind(ArgusOptions.Visor, "See-through visor", true,
                 "The ARGUS see-through view (the DAS key). Off: the key does nothing."), "das");
             vanilla.SettingChanged += (s, e) => Raise();
+            automatic.SettingChanged += (s, e) => Raise();
             share.SettingChanged += (s, e) => written = null;
             allow.SettingChanged += (s, e) => { written = null; Raise(); };
             try
@@ -143,7 +169,7 @@ namespace NukeOps.NX
                 var own = hosted != null ? hosted(lobby) : default;
                 if (!own.IsValid) return;
                 var values = new List<KeyValuePair<string, bool>>();
-                foreach (var kv in ids) values.Add(new KeyValuePair<string, bool>(kv.Value, ModeRules.Effective(kv.Key.Value, Vanilla, null)));
+                foreach (var kv in ids) values.Add(new KeyValuePair<string, bool>(kv.Value, ModeRules.Effective(Own(kv.Key), Vanilla, null)));
                 values.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
                 string text = ModeRules.Pack(allow.Value, share.Value, values);
                 if (text == written) return;

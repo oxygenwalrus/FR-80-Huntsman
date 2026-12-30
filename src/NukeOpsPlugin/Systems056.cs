@@ -12,6 +12,7 @@ namespace NukeOps.NX
         static readonly System.Reflection.FieldInfo rejection = AccessTools.Field(typeof(IRSeeker),"flareRejectionBase");
         static bool restored, diagnosticError;
         static float nextScan, nextIdle;
+        static bool recording;
         static bool Archangel(IRSeeker ir) => ir && (ir.name == "HW_archangel" || ir.name == "HW_archangel(Clone)");
         static void Restore(IRSeeker ir)
         {
@@ -54,7 +55,7 @@ namespace NukeOps.NX
         internal static void Flight(Aircraft ac,bool assist,Vector3 raw,Vector3 shaped,Vector3 output)
         {
             try {
-                if(!GameManager.IsLocalAircraft(ac) || !ac.rb)return;
+                if(!recording || !GameManager.IsLocalAircraft(ac) || !ac.rb)return;
                 if(ac.speed<1f && raw.sqrMagnitude<.0025f){
                     if(Time.fixedTime<nextIdle)return;
                     nextIdle=Time.fixedTime+5f;
@@ -127,6 +128,7 @@ namespace NukeOps.NX
             Post(typeof(IRSeeker),"LoseLock",nameof(Lost));
             Post(typeof(ARHSeeker),"ARHSeeker_OnJam",nameof(Jam));
             Post(typeof(Missile),"Detonate",nameof(Burst));
+            recording=true;
             Plugin.Log.LogInfo("SYS056 local flight and seeker diagnostics ready");
         }
     }

@@ -8,6 +8,9 @@ using UnityEngine.UI;
 
 namespace NukeOps.NX
 {
+    // After the game's HUD and camera (both in LateUpdate at the default order), so the missile rings and the runway outline are placed
+    // on this frame's view; before the other overlays (30000).
+    [DefaultExecutionOrder(29500)]
     internal sealed partial class ArgusVisor : MonoBehaviour
     {
         enum View { Off, Aperture, Day, Night, Auto }
@@ -17,7 +20,7 @@ namespace NukeOps.NX
         static ConfigEntry<bool> telemetry, landingZone, gpu;
         static ConfigEntry<float> resolution;
         static ConfigEntry<float> transition, feather, outlines;
-        static ConfigEntry<bool> unitSilhouettes;
+        static ConfigEntry<bool> unitSilhouettes, thermalUnits;
         static ConfigEntry<float> outlineWidth, flirHot, nightGrain;
         internal static void Configure(ConfigFile config)
         {
@@ -25,13 +28,14 @@ namespace NukeOps.NX
             ConfigureOptics(config);
             gpu = config.Bind(Section,"D19 shader",true,"Depth-based terrain and cockpit composition. Disable for sampled terrain.");
             resolution = config.Bind(Section,"Relief resolution",1f,new ConfigDescription("Relative width and height of the terrain pass.",new AcceptableValueRange<float>(.5f,1)));
-            layoutKey = config.Bind(Section,"Cycle layout",KeyCode.BackQuote,"Tap for NAV, A2A, A2G, LDG. Hold to restore the configured map.");
+            layoutKey = config.Bind(Section,"Cycle layout",KeyCode.BackQuote,"The view key. Tap: all contacts, air only, ground only, landing page. Hold: back to automatic.");
             viewKey = config.Bind(Section,"Cycle DAS",KeyCode.Z,"Tap to toggle the last visor mode. Hold and use arrows or A for Auto.");
             opacity = config.Bind(Section,"Airframe opacity",0f,new ConfigDescription("Minimum exterior opacity when looking through the airframe. Zero for crystal-clear see-through.",new AcceptableValueRange<float>(0f,.6f)));
             tint = config.Bind(Section,"Night grade",1f,new ConfigDescription("White monochrome night vision. Use 1 for full desaturation.",new AcceptableValueRange<float>(0,1)));
             contour = config.Bind(Section,"Contour strength",.28f,new ConfigDescription("Terrain, coast and flight-level line intensity. Zero for clear aperture.",new AcceptableValueRange<float>(0,1)));
             lattice = config.Bind(Section,"Night terrain grid",.06f,new ConfigDescription("Fine white surface grid near the aircraft. Zero hides it.",new AcceptableValueRange<float>(0,1)));
             unitSilhouettes = Modes.Shared(config.Bind(Section,"Unit silhouettes",false,"Highlight tracked units, buildings, TALOS isolated emitters, HADES targets and locks in 3D."), "outline");
+            thermalUnits = Modes.Shared(config.Bind(Section,"Thermal unit marking",true,"The thermal colours show tracked units as heat sources, also with Unit silhouettes off. Off: they mark only what Unit silhouettes already shows."), "thermal");
             outlineWidth = config.Bind(Section,"Outline width",1.25f,new ConfigDescription("Silhouette and contour edge width in pixels.",new AcceptableValueRange<float>(.6f,3f)));
             flirHot = config.Bind(Section,"Night FLIR hot units",.38f,new ConfigDescription("White-hot thermal interior boost on tracked units in Night DAS.",new AcceptableValueRange<float>(0,1)));
             nightGrain = config.Bind(Section,"Night grain",.06f,new ConfigDescription("Subtle night-vision sensor grain in Night DAS. Zero disables it.",new AcceptableValueRange<float>(0,.5f)));
@@ -101,6 +105,21 @@ namespace NukeOps.NX
             das.Dispose();
             detail.Dispose();
             aperture.Dispose();
+        }
+        // Lets go of everything and tries again after a pause. The third fault with no good minute in between switches the visor off for this aircraft.
+        int faults;
+        float retryAt;
+        void Fault(string what,Exception e)
+        {
+            float now = Time.unscaledTime;
+            if (now > retryAt+60) faults = 0;
+            faults++;
+            retryAt = now+5;
+            bool last = faults >= 3;
+            Plugin.Log.LogWarning(what + (last ? ", off for this aircraft: " : ", trying again: ") + e);
+            if (last) enabled = false;      // runs OnDisable
+            else OnDisable();
+            TalosBus.PassiveFor(ac)?.MenuMessage(last ? "VISOR OFF - FAULT" : "VISOR RESTARTING",true);
         }
         void Unbind()
         {
@@ -192,8 +211,7 @@ namespace NukeOps.NX
             catch (Exception e)
             {
                 Restore();
-                enabled = false;
-                Plugin.Log.LogWarning("DAS camera disabled: " + e);
+                Fault("DAS camera",e);
             }
         }
         void CaptureOutside(ScriptableRenderContext context,Camera cam)
@@ -317,8 +335,9 @@ namespace NukeOps.NX
         static bool Pressed(ConfigEntry<KeyCode> key) => key != null && key.Value != KeyCode.None && Input.GetKeyDown(key.Value);
         void LateUpdate()
         {
+            if (Time.unscaledTime < retryAt) return;
             try { Frame(); }
-            catch (Exception e) { enabled = false; Plugin.Log.LogWarning("Pilot visor disabled: " + e); }
+            catch (Exception e) { Fault("Pilot visor",e); }
         }
         void Frame()
         {
@@ -370,8 +389,8 @@ namespace NukeOps.NX
             if (layoutPressed && !Input.GetKey(layoutKey.Value))
             {
                 layoutPressed = false;
-                bus.LayoutSelected = Time.unscaledTime-layoutStart < .6f;
-                bus.Layout = bus.LayoutSelected ? (PilotLayout)(((int)bus.Layout+1)%4) : PilotLayout.NAV;
+                if (Time.unscaledTime-layoutStart < .6f) TalosIsolation.CycleView();
+                else TalosIsolation.ResetView();
                 notice = Time.unscaledTime + 2;
                 refresh = 0;
             }
@@ -487,15 +506,20 @@ namespace NukeOps.NX
                 effectiveOpening = Mathf.Clamp01(opening*revealScale)*ArgusDasRules.Signal(damage);
                 bool silOn = !dropout && gpu.Value && Modes.Read(unitSilhouettes) && view != View.Off;
                 bool threatsOnly = view == View.Aperture;
-                das.SetTactical(samScratch,samCount,plumeScratch,plumeCount,deckScratch,hasDeck);
+                // With the D19 shader off nothing may ask for it: any one of these being on loads it again.
+                bool shader = gpu.Value;
+                das.SetTactical(samScratch,shader ? samCount : 0,plumeScratch,shader ? plumeCount : 0,deckScratch,shader && hasDeck);
                 das.Frame(ac,main,cockpit,gpu.Value && synth ? contour.Value*detailLevel : 0,
                     gpu.Value ? Mathf.Clamp01(opening*revealScale*(1-opacity.Value)) : 0,qualityScale,darkness,grid,damage,landing,
-                    feather.Value*ArgusDasRules.Coverage(damage),outlines.Value,
-                    silOn,threatsOnly,outlineWidth.Value,flirHot.Value,nightGrain.Value,defending,sweep,MfdVisibility,PaletteMode,Clarity,IsSphere,tint.Value);
-                aperture.Update(effectiveOpening,opacity.Value,IsSphere ? darkness*tint.Value*ArgusDasRules.Signal(damage) : 0f);
+                    feather.Value,outlines.Value,
+                    silOn,threatsOnly,outlineWidth.Value,flirHot.Value,nightGrain.Value,defending,shader ? sweep : 0,MfdVisibility,shader ? PaletteMode : 0,Clarity,IsSphere,
+                    shader ? tint.Value : 0,Modes.Read(thermalUnits));
+                // The shader brightens the night inside its window. The whole-view grade does it in Sphere, and whenever the shader is not there.
+                bool wholeView = IsSphere || !shader || !das.Available;
+                aperture.Update(effectiveOpening,opacity.Value,wholeView ? darkness*tint.Value*ArgusDasRules.Signal(damage) : 0f);
             }
             Vector3 nose = main.transform.InverseTransformDirection(transform.forward);
-            bool show = !defending && telemetry.Value && TalosBus.Overlay.Value && nose.z < HuntsmanPhysicalHud.BearingCos && law != null;
+            bool show = !defending && telemetry.Value && TalosBus.VisorOn && nose.z < HuntsmanPhysicalHud.BearingCos && law != null;
             bool showMode = !defending && notice > Time.unscaledTime;
             root.gameObject.SetActive(adjusting || menu || show || showMode);
             if (!root.gameObject.activeSelf) return;
@@ -532,7 +556,7 @@ namespace NukeOps.NX
             string status=standby ? "VISR" : dropout ? "FAIL" : damage>.42f ? "DEG" : final>.5f && synth ? "FINAL" : !fineDetail ? "MIN" : "";
             if (notice>Time.unscaledTime && status=="" && Mathf.Abs(revealScale-1)>.01f) status=$"{revealScale*100:0}%";
             if (notice>Time.unscaledTime && status=="" && IsFalseColour) status=ColourLabel.ToUpperInvariant();
-            mode.text = $"{bus.Effective}  DAS {name} {status}".TrimEnd();
+            mode.text = $"VIEW {ArgusWheelRules.ViewWord(TalosIsolation.View)}   DAS {name} {status}".TrimEnd();
             left.color = right.color = mode.color = Ink;
             if (!show) return;
             // The game's HUD font has no degree sign; the game's AOA reading is a bare number too.

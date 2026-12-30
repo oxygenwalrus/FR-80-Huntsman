@@ -116,7 +116,7 @@ namespace NukeOps.NX
                 var cue = cues[used];
                 string label = null;
                 var outcome = bus.ResultFor(visibleLocks[i]);
-                if (outcome != ShotWord.None) label = outcome == ShotWord.Hit ? "HIT" : "AGAIN";
+                if (outcome != ShotWord.None) label = outcome == ShotWord.Hit ? "HIT" : "REATTACK";
                 else if (n > 1) label = "x" + n;
                 else
                 {
@@ -322,6 +322,7 @@ namespace NukeOps.NX
             Place(engageStore, .5f, at + new Vector2(0f, -answer - engageLineH));
             Reveal(engageHeader, ArgusWrapMotion.Ease(age, 0f), Vector2.up * 5f, 1f);
             Reveal(engageStore, ArgusWrapMotion.Ease(now - storeAt, .035f), Vector2.down * 5f, c.Ammo == 0 ? 1f : .86f);
+            bool left = onScreen && VisorRangeScale.Crosses(at.x + 58f + IconClearance, engageLines[2].preferredWidth);
             for (int i = 0; i < engageLines.Length; i++)
             {
                 var line = engageLines[i];
@@ -330,6 +331,7 @@ namespace NukeOps.NX
                 if (!wanted) continue;
                 if (i == 0) Place(line, .5f, new Vector2(0f, -answer));
                 else if (i == 3) Place(line, .5f, new Vector2(0f, -answer - 2f * engageLineH));
+                else if (left) Place(line, 1f, new Vector2(-44f - IconClearance, i == 1 ? engageLineH : -engageLineH));
                 else Place(line, i == 1 ? 1f : 0f, new Vector2(i == 1 ? -44f - IconClearance : 58f + IconClearance, 0f));
                 Reveal(line, ArgusWrapMotion.Ease(age, .025f * i), Vector2.zero, i == 0 || i == 3 ? 1f : .9f);
             }
@@ -353,31 +355,32 @@ namespace NukeOps.NX
             var color = ArgusStyle.Normal;
             switch (word)
             {
-                case ShotWord.Shoot: if (now == "IN RANGE") text = shotQuiet ? "SHOOT - QUIET" : "SHOOT"; break;
-                case ShotWord.TrackLost: text = "TRACK LOST - LOOK FOR HIM"; color = ArgusStyle.Alert; break;
-                case ShotWord.LaserLost: text = "KEEP IT LASED"; color = ArgusStyle.Alert; break;
-                case ShotWord.RadarQuiet: text = "RADAR WENT QUIET"; color = ArgusStyle.Caution; break;
-                case ShotWord.NotLased: text = "HOLD - NOT LASED"; color = ArgusStyle.Caution; break;
-                case ShotWord.NoLaser: text = "HOLD - NO LASER"; color = ArgusStyle.Caution; break;
-                case ShotWord.OffNose: text = "HOLD - OFF NOSE"; color = ArgusStyle.Caution; break;
+                case ShotWord.Shoot: if (now == "IN RANGE") text = shotQuiet ? "SHOOT  SILENT" : "SHOOT"; break;
+                case ShotWord.TrackLost: text = "TRACK LOST"; color = ArgusStyle.Alert; break;
+                case ShotWord.LaserLost: text = "LASE TARGET"; color = ArgusStyle.Alert; break;
+                case ShotWord.RadarQuiet: text = "EMITTER SILENT"; color = ArgusStyle.Caution; break;
+                case ShotWord.NotLased: text = NoShot + "NOT LASED"; color = ArgusStyle.Caution; break;
+                case ShotWord.NoLaser: text = NoShot + "NO DESIGNATOR"; color = ArgusStyle.Caution; break;
+                case ShotWord.OffNose: text = NoShot + "OFF BORESIGHT"; color = ArgusStyle.Caution; break;
                 case ShotWord.Support: text = supportWords[Mathf.Clamp(Mathf.CeilToInt(shot.Seconds), 0, supportWords.Length - 1)]; color = ArgusStyle.Caution; break;
-                case ShotWord.Free: text = "FREE"; break;
+                case ShotWord.Free: text = "COLD OK"; break;
                 case ShotWord.Hit: text = "HIT"; break;
-                case ShotWord.Again: text = "SHOOT AGAIN"; break;
-                case ShotWord.Pop: text = "POP NOW"; break;
-                case ShotWord.Notching: text = "HOLD - NOTCHING"; color = ArgusStyle.Caution; break;
-                case ShotWord.LowClutter: text = "HOLD - IN CLUTTER"; color = ArgusStyle.Caution; break;
-                case ShotWord.Jamming: text = "HOLD - JAMMING"; color = ArgusStyle.Caution; break;
-                case ShotWord.Faint: text = "HOLD - TOO FAINT"; color = ArgusStyle.Caution; break;
-                case ShotWord.Masked: text = "HOLD - MASKED"; color = ArgusStyle.Caution; break;
-                case ShotWord.HeadOn: text = "HOLD - HEAD ON"; color = ArgusStyle.Caution; break;
+                case ShotWord.Again: text = "REATTACK"; break;
+                case ShotWord.Pop: text = "POP"; break;
+                case ShotWord.Notching: text = NoShot + "TGT NOTCHING"; color = ArgusStyle.Caution; break;
+                case ShotWord.LowClutter: text = NoShot + "TGT IN CLUTTER"; color = ArgusStyle.Caution; break;
+                case ShotWord.Jamming: text = NoShot + "TGT JAMMING"; color = ArgusStyle.Caution; break;
+                case ShotWord.Faint: text = NoShot + "WEAK RETURN"; color = ArgusStyle.Caution; break;
+                case ShotWord.Masked: text = NoShot + "TGT MASKED"; color = ArgusStyle.Caution; break;
+                case ShotWord.HeadOn: text = NoShot + "HOT ASPECT"; color = ArgusStyle.Caution; break;
             }
-            if (text != null && shot.Cut.Found)        // HOLD becomes what to do about it
-                text = text.Replace("HOLD - ", "") + " - FLY " + (ArgusRules.Degrees(shot.Cut.Course) % 360).ToString("000")
+            if (text != null && shot.Cut.Found)        // HOLD FIRE becomes what to do about it
+                text = text.Replace(NoShot, "") + "  FLY " + (ArgusRules.Degrees(shot.Cut.Course) % 360).ToString("000")
                     + (shot.Cut.Climb ? " UP" : "") + " " + Mathf.CeilToInt(shot.Cut.Seconds) + "s";
             if (text != null) Set(0, text, color);
         }
 
+        const string NoShot = "HOLD FIRE  ";
         static readonly string[] supportWords = SupportWords();
 
         static string[] SupportWords()
@@ -548,9 +551,9 @@ namespace NukeOps.NX
             else if (need != null)
                 Set(0, need, c.Need == EngageRules.Need.NotSeen ? ArgusStyle.Caution : ArgusStyle.Alert);
             else if (c.IsMissile && c.Turn == EngageRules.Turn.No)
-                Set(0, "CAN'T TURN", ArgusStyle.Alert);
+                Set(0, "NO SOLUTION", ArgusStyle.Alert);
             else if (c.IsMissile && c.RMax > 0f && c.Distance < c.RMin)
-                Set(0, "TOO CLOSE", ArgusStyle.Caution);
+                Set(0, "MIN RANGE", ArgusStyle.Caution);
             else if (c.IsMissile && c.RMax > 0f && c.Distance > c.RMax)
                 Set(0, "OUT  +" + ArgusStyle.Distance(c.Distance - c.RMax), ArgusStyle.Caution);
             else if (c.IsMissile && c.RNe > 0f && c.Distance <= c.RNe)

@@ -57,7 +57,7 @@ namespace NukeOps.NX
             return support ? Advice.Support : crank ? Advice.Crank : active ? Advice.Cold : Advice.None;
         }
 
-        /// <summary>The visor word for the portal's launch solution: 0 SHOOT, 1 IN RNG, 2 HOLD, -1 none (out of range stays on the portal).</summary>
+        /// <summary>The visor word for the portal's launch solution: 0 SHOOT, 1 IN RANGE, 2 OFF NOSE (the portal's HOLD), -1 none (out of range stays on the portal).</summary>
         internal static int ShootWord(int portalKind, bool aligned, bool inRange) =>
             portalKind == 0 ? 0 : !inRange ? -1 : aligned ? 1 : 2;
 
@@ -297,7 +297,7 @@ namespace NukeOps.NX
         {
             internal Unit Target;
             internal Vector3 Position;      // the position the portal uses (the faction's known one)
-            internal int Kind;              // visor word: 0 SHOOT, 1 IN RNG, 2 HOLD (in range, outside the launch angle), -1 none
+            internal int Kind;              // visor word: 0 SHOOT, 1 IN RANGE, 2 OFF NOSE (in range, outside the launch angle), -1 none
             internal float Distance, RMin, RNe, RMax, Expires;
             internal WeaponInfo Weapon;     // the selected station's weapon (the engagement card)
             internal float Closure;         // m/s, + closing; NaN when the target is not observed now

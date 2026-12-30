@@ -88,4 +88,7 @@
   <ItemGroup Condition="!$(NxFeatures.Contains('NXF_HUNTSMEN_WEAPONS'))">
     <Compile Remove="Solstice/**/*.cs" />
   </ItemGroup>
+  <ItemGroup Condition="!$(NxFeatures.Contains('NXF_HUNTSMEN_WEAPONS'))">
+    <Compile Remove="SeaWraithRules.cs" />
+  </ItemGroup>
 </Project>

@@ -48,35 +48,129 @@ namespace NukeOps.NX
         static readonly FieldInfo F_OptKnownPos = AccessTools.Field(typeof(OpticalSeeker), "knownPos");
         static readonly FieldInfo F_OptKnownVel = AccessTools.Field(typeof(OpticalSeeker), "knownVel");
         static readonly FieldInfo F_OptLoftAmount = AccessTools.Field(typeof(OpticalSeeker), "loftAmount");
-        static readonly FieldInfo F_HqTrackingDb = AccessTools.Field(typeof(FactionHQ), "trackingDatabase");
 
-        static bool IsOnDatalink(FactionHQ hq, Unit u)
+        // Helios and Helios-N, unchanged: in the faction's database at all (they have their own seeker inside 25 km)
+        static bool Tracked(FactionHQ hq, Unit u) => hq != null && (hq.IsTargetBeingTracked(u) || hq.trackingDatabase.ContainsKey(u.persistentID));
+
+        // What our side knows of a unit (NOMNOM policy 4, as HuntsmenContacts): live while it is observed, then its last known position, standing still.
+        static bool Known(FactionHQ hq, Unit u, out GlobalPosition pos, out Vector3 vel, out bool live)
         {
-            if (hq == null || u == null || u.disabled) return false;
-            if (hq.IsTargetBeingTracked(u)) return true;
-            if (F_HqTrackingDb != null && F_HqTrackingDb.GetValue(hq) is IDictionary db)
-                return db.Contains(u.persistentID);
-            return false;
+            pos = default; vel = Vector3.zero; live = false;
+            if (u == null) return false;
+            if (hq != null && u.NetworkHQ != hq)
+            {
+                if (!hq.trackingDatabase.TryGetValue(u.persistentID, out var track) || track == null) return false;
+                live = track.Observed();
+                if (!live) { pos = track.GetPosition(); return true; }
+            }
+            live = true;
+            pos = u.GlobalPosition();
+            if (u.rb != null) vel = u.rb.velocity;
+            return true;
         }
 
         static readonly FieldInfo F_CmKnownPos = AccessTools.Field(typeof(OpticalSeekerCruiseMissile), "knownPos");
+        static readonly FieldInfo F_CmAimPos = AccessTools.Field(typeof(OpticalSeekerCruiseMissile), "aimPos");
         static readonly FieldInfo F_CmGuidance = AccessTools.Field(typeof(OpticalSeekerCruiseMissile), "guidance");
+        static readonly FieldInfo F_CmFinsDeployed = AccessTools.Field(typeof(OpticalSeekerCruiseMissile), "finsDeployed");
+        static readonly FieldInfo F_CmAltitudeTarget = AccessTools.Field(typeof(OpticalSeekerCruiseMissile), "altitudeTarget");
+        static readonly FieldInfo F_CmTargetHQAtLaunch = AccessTools.Field(typeof(OpticalSeekerCruiseMissile), "targetHQAtLaunch");
+        static readonly FieldInfo F_CmTargetPart = AccessTools.Field(typeof(OpticalSeekerCruiseMissile), "targetPart");
 
         static FieldInfo F_MotorTopSpeed;
         static FieldInfo F_MotorFuelMass;
         static FieldInfo F_MotorDelayTimer;
 
-        // Global short-lived claim table so neither Darts from one Hive nor multi-Hive salvos double-target the same unit
-        static readonly Dictionary<PersistentID, float> ClaimedTargets = new Dictionary<PersistentID, float>();
-        static readonly List<Unit> UnitBuf = new List<Unit>(128);
+        // =========================================================================
+        // HELIOS-M TARGETS: what the faction knows, for HeliosRules to share out
+        // =========================================================================
+        static readonly List<HeliosRvController> LiveRvs = new List<HeliosRvController>();
+        static readonly List<HeliosTarget> TargetBuf = new List<HeliosTarget>(64);
+        static readonly List<Unit> TargetUnits = new List<Unit>(64);
+        static Aircraft salvoAircraft;
+        static List<Unit> salvoLocks;
+        static float salvoTime;
 
-        static void PruneClaims(float now)
+        // Counted from the RVs in flight, so one that is shot down, or retasked, frees its target at once.
+        static int Inbound(FactionHQ hq, Unit u)
         {
-            if (ClaimedTargets.Count == 0) return;
-            var expired = new List<PersistentID>();
-            foreach (var kv in ClaimedTargets)
-                if (kv.Value <= now) expired.Add(kv.Key);
-            for (int i = 0; i < expired.Count; i++) ClaimedTargets.Remove(expired[i]);
+            int n = 0;
+            for (int i = LiveRvs.Count - 1; i >= 0; i--)
+            {
+                var rv = LiveRvs[i];
+                if (rv == null || rv.Dead) LiveRvs.RemoveAt(i);
+                else if (rv.Target == u && rv.Side == hq) n++;
+            }
+            return n;
+        }
+
+        static HeliosKind KindOf(Unit u)
+        {
+            if (u is Ship) return HeliosKind.Ship;
+            if (u is Aircraft) return HeliosKind.Ground;        // a parked one
+            if (u.definition != null && u.definition.typeIdentity.radar > 0) return HeliosKind.AirDefence;
+            var stations = u.weaponStations;
+            for (int i = 0; stations != null && i < stations.Count; i++)
+            {
+                var info = stations[i]?.WeaponInfo;
+                if (info != null && info.effectiveness.antiAir > 0.2f) return HeliosKind.AirDefence;
+            }
+            return HeliosKind.Ground;
+        }
+
+        static void AddTarget(FactionHQ hq, Unit u, int lockRank, GlobalPosition around, float radius, Predicate<GlobalPosition> reachable)
+        {
+            if (u == null || u.disabled || u is Missile || u is Scenery || (hq != null && u.NetworkHQ == hq) || TargetUnits.Contains(u)) return;
+            if (!Known(hq, u, out var pos, out var vel, out bool live)) return;
+            // picked by the missile: hostile, never a neutral, and tracked now or seen lately standing still
+            if (lockRank < 0 && (u.NetworkHQ == null || (!live && !HeliosWatch.Remembered(hq, u)))) return;
+            if (vel.sqrMagnitude > 60f * 60f) return;
+            float distance = (pos - around).magnitude;
+            if (distance > radius || (reachable != null && !reachable(pos))) return;
+            TargetUnits.Add(u);
+            TargetBuf.Add(new HeliosTarget { lockRank = lockRank, kind = KindOf(u), value = u.definition != null ? u.definition.value : 0f,
+                distance = distance, inbound = Inbound(hq, u), remembered = !live });
+        }
+
+        // Fills TargetBuf / TargetUnits: the missile's own lock, the pilot's other locks, then the hostile units tracked now or remembered.
+        static void GatherTargets(FactionHQ hq, Unit own, List<Unit> locks, GlobalPosition around, float radius, Predicate<GlobalPosition> reachable)
+        {
+            TargetBuf.Clear();
+            TargetUnits.Clear();
+            AddTarget(hq, own, 0, around, radius, reachable);
+            for (int i = 0; locks != null && i < locks.Count; i++) AddTarget(hq, locks[i], i + 1, around, radius, reachable);
+            if (hq == null) return;
+            foreach (var pair in hq.trackingDatabase)
+                if (pair.Value != null && pair.Value.TryGetUnit(out var u)) AddTarget(hq, u, -1, around, radius, reachable);
+        }
+
+        /// <summary>The pilot's trigger with several locks (SalvoLocks): one Helios-M per group of up to six near each other, not one per lock.</summary>
+        internal static List<Unit> HeliosSalvo(Aircraft ac, WeaponInfo info, List<Unit> locks)
+        {
+            if (Broken || info == null || info.weaponPrefab == null || KeyOf(info.weaponPrefab.GetComponent<Missile>()) != KeyHypersonicMirv) return locks;
+            salvoAircraft = ac;
+            salvoLocks = new List<Unit>(locks);
+            salvoTime = Time.time;
+            var units = new List<Unit>();
+            var x = new List<float>();
+            var z = new List<float>();
+            foreach (var u in locks)
+            {
+                if (u == null || u.disabled || !Known(ac.NetworkHQ, u, out var pos, out _, out _)) continue;
+                var at = pos.AsVector3();
+                units.Add(u); x.Add(at.x); z.Add(at.z);
+            }
+            if (units.Count == 0) return locks;
+            return HeliosRules.Missiles(x, z, HeliosRules.RvCount).ConvertAll(i => units[i]);
+        }
+
+        // The locks a Helios-M leaves with: the salvo's own copy where it was fired, else the launcher's list (the game sends it to the server).
+        static List<Unit> LocksAtLaunch(Unit owner, Unit target)
+        {
+            if (!(owner is Aircraft ac)) return null;
+            if (ac == salvoAircraft && salvoLocks != null && Time.time - salvoTime < 15f && salvoLocks.Contains(target)) return new List<Unit>(salvoLocks);
+            var list = ac.weaponManager != null ? ac.weaponManager.GetTargetList() : null;
+            return list != null ? new List<Unit>(list) : null;
         }
 
         internal static string KeyOf(Missile m) => m != null && m.definition != null ? m.definition.jsonKey : null;
@@ -160,7 +254,7 @@ namespace NukeOps.NX
                     if (rv != null) rv.OnFixedUpdate();
                 }
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Huntsmen weapons: missile update", e); }
         }
 
         static void AfterArhSeek(ARHSeeker __instance)
@@ -174,7 +268,7 @@ namespace NukeOps.NX
                 var sc = m.GetComponent<StratosController>();
                 if (sc != null) sc.HandleSeek();
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Huntsmen weapons: Stratos seeker", e); }
         }
 
         // =========================================================================
@@ -198,7 +292,7 @@ namespace NukeOps.NX
                     rv.BindSeeker(m, __instance, target, aimpoint);
                 }
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Huntsmen weapons: seeker setup", e); }
         }
 
         static bool BeforeOpticalSeek(OpticalSeeker __instance)
@@ -218,7 +312,7 @@ namespace NukeOps.NX
                     }
                 }
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Huntsmen weapons: Helios seeker", e); }
             return true;
         }
 
@@ -235,13 +329,8 @@ namespace NukeOps.NX
                     var hc = m.GetComponent<HypersonicController>();
                     if (hc != null) hc.HandleSeek();
                 }
-                else if (key == KeyHeliosRv)
-                {
-                    var rv = m.GetComponent<HeliosRvController>();
-                    if (rv != null) rv.HandleSeek();
-                }
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Huntsmen weapons: seeker update", e); }
         }
 
         static bool BeforeOpticalSlowChecks(OpticalSeeker __instance)
@@ -274,7 +363,7 @@ namespace NukeOps.NX
                     return false;
                 }
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Huntsmen weapons: slow checks", e); }
             return true;
         }
 
@@ -289,6 +378,8 @@ namespace NukeOps.NX
                 var m = F_SeekerMissile?.GetValue(__instance) as Missile;
                 if (KeyOf(m) == KeyAShM)
                 {
+                    // Lower base cruise altitude from 10 m to 5 m so even early pre-coordination cruise hugs the sea
+                    F_CmAltitudeTarget?.SetValue(__instance, SeaWraithRules.SeaCruiseAlt);
                     var a = m.GetComponent<AShMController>() ?? m.gameObject.AddComponent<AShMController>();
                     a.Setup(m, __instance, target, aimpoint);
                 }
@@ -308,7 +399,7 @@ namespace NukeOps.NX
                     if (a != null && a.HandleSeek()) return false;
                 }
             }
-            catch (Exception) { }
+            catch (Exception e) { Quiet.Note("Huntsmen weapons: anti-ship seeker", e); }
             return true;
         }
 
@@ -318,13 +409,13 @@ namespace NukeOps.NX
         static void AfterMissileDisappear(Missile __instance)
         {
             if (Broken) return;
-            try { StopStratosFlames(__instance); } catch (Exception) { }
+            try { StopStratosFlames(__instance); } catch (Exception e) { Quiet.Note("Huntsmen weapons: Stratos flames", e); }
         }
 
         static void AfterMissileDisabled(Missile __instance, bool newState)
         {
             if (Broken || !newState) return;
-            try { StopStratosFlames(__instance); } catch (Exception) { }
+            try { StopStratosFlames(__instance); } catch (Exception e) { Quiet.Note("Huntsmen weapons: Stratos flames", e); }
         }
 
         static void StopStratosFlames(Missile m)
@@ -479,21 +570,8 @@ namespace NukeOps.NX
             float maxClimbRad;
             Vector3 smoothedAimDir;
             Transform rearBooster;
-
-            static bool IsAirDefenseUnit(Unit u)
-            {
-                if (u == null) return false;
-                if (u.radar != null) return true;
-                string n = ((u.definition != null ? u.definition.unitName + " " + u.definition.jsonKey : "") + " " + u.name).ToLowerInvariant();
-                return n.Contains("sam") || n.Contains("radar") || n.Contains("aa") || n.Contains("shorad")
-                    || n.Contains("spaag") || n.Contains("stratolance") || n.Contains("boltstrike") || n.Contains("anubis")
-                    || n.Contains("linebreaker") || n.Contains("ciws") || n.Contains("missilelauncher");
-            }
-
-            static bool IsShipUnit(Unit u)
-            {
-                return u != null && u.GetType().Name.IndexOf("Ship", StringComparison.OrdinalIgnoreCase) >= 0;
-            }
+            Unit ownLock;
+            List<Unit> locks;
 
             public void Setup(Missile m, OpticalSeeker s, Unit target, GlobalPosition aim)
             {
@@ -503,6 +581,12 @@ namespace NukeOps.NX
                 isMirv = (key == KeyHypersonicMirv);
                 lastKnownPos = target != null ? target.GlobalPosition() : aim;
                 lastKnownVel = target != null && target.rb != null ? target.rb.velocity : Vector3.zero;
+                if (isMirv)
+                {
+                    ownLock = target;
+                    lastKnownPos = Known(m.NetworkHQ, target, out var kp, out var kv, out _) ? kp : aim;
+                    lastKnownVel = kv;
+                }
                 targetRadius = target != null ? Mathf.Clamp(target.maxRadius, 6f, 45f) : 10f;
                 rearBooster = FindChild(m.transform, key + "_rear") ?? FindChild(m.transform, "HW_hypersonic_2stage_rear");
 
@@ -578,21 +662,22 @@ namespace NukeOps.NX
             void RefreshTarget()
             {
                 if (missile == null || seeker == null) return;
+                // Helios-M has no seeker of its own: it flies on what our side knows, and to the last known position when the track is lost
+                if (isMirv)
+                {
+                    if (ownLock == null) ownLock = F_SeekerTarget?.GetValue(seeker) as Unit;
+                    lastKnownVel = Vector3.zero;
+                    if (ownLock != null && !ownLock.disabled && Known(missile.NetworkHQ, ownLock, out var pos, out var vel, out _))
+                    {
+                        lastKnownPos = pos;
+                        lastKnownVel = vel;
+                    }
+                    return;
+                }
                 Unit tgt = F_SeekerTarget?.GetValue(seeker) as Unit;
                 if (tgt != null && !tgt.disabled)
                 {
-                    bool tracked = IsOnDatalink(missile.NetworkHQ, tgt);
-                    // Helios-M (MIRV) has NO onboard lock-on system: updates strictly via friendly HQ datalink only!
-                    if (isMirv)
-                    {
-                        if (tracked)
-                        {
-                            lastKnownPos = tgt.GlobalPosition();
-                            lastKnownVel = tgt.rb != null ? tgt.rb.velocity : Vector3.zero;
-                            targetRadius = Mathf.Clamp(tgt.maxRadius, 6f, 45f);
-                        }
-                        return;
-                    }
+                    bool tracked = Tracked(missile.NetworkHQ, tgt);
                     if (tracked || missile.NetworkHQ == null || Vector3.Distance(tgt.GlobalPosition() - missile.GlobalPosition(), Vector3.zero) < 25000f)
                     {
                         lastKnownPos = tgt.GlobalPosition();
@@ -601,7 +686,6 @@ namespace NukeOps.NX
                         return;
                     }
                 }
-                if (isMirv) return; // MIRV never falls back to onboard optical seeker
                 if (F_OptKnownPos != null)
                 {
                     var kp = (GlobalPosition)F_OptKnownPos.GetValue(seeker);
@@ -614,7 +698,12 @@ namespace NukeOps.NX
             public void OnFixedUpdate()
             {
                 if (missile == null || missile.disabled || missile.rb == null) return;
+                if (!missile.IsTangible() && missile.timeSinceSpawn >= 1.2f)
+                    missile.SetTangible(true);
+                if (!missile.IsArmed() && missile.timeSinceSpawn >= 3.0f)
+                    missile.Arm();
                 RefreshTarget();
+                if (isMirv && locks == null) locks = LocksAtLaunch(missile.owner, ownLock) ?? new List<Unit>();
 
                 // Trigger Stage-1 booster separation cleanly as Stage 1 burns out (0.4 s delay + 13.0 s burn)
                 if (!separated && missile.IsServer && missile.timeSinceSpawn >= 13.45f)
@@ -635,7 +724,8 @@ namespace NukeOps.NX
                     bool emergencyFloor = distToTgt <= 7000f;
                     if (alignedWindow || emergencyFloor)
                     {
-                        DispenseMirvServer();
+                        try { DispenseMirvServer(); }
+                        catch (Exception e) { Plugin.Log.LogError("Helios-M dispense: " + e); }
                         return;
                     }
                 }
@@ -678,7 +768,7 @@ namespace NukeOps.NX
                     //   - Terminal plunge: 45G ZEM-APN pitch-over & pinpoint dive
                     Vector3 relVel = lastKnownVel - mVel;
                     float vc = Mathf.Max(-Vector3.Dot(relVel, rel / Mathf.Max(dist, 1f)), vMag * 0.55f);
-                    float tGo = Mathf.Clamp(dist / Mathf.Max(vc, 150f), 0.08f, 35f);
+                    float tGo = Mathf.Clamp(dist / Mathf.Max(vc, 150f), 0.04f, 35f);
 
                     Vector3 aDivert;
                     if (diving)
@@ -686,7 +776,7 @@ namespace NukeOps.NX
                         // Exact 3D ZEM-APN with gravity compensation straight into target center
                         Vector3 zem = rel + relVel * tGo;
                         Vector3 zemPerp = zem - Vector3.Dot(zem, vDir) * vDir;
-                        aDivert = (5.5f * zemPerp) / Mathf.Max(tGo * tGo, 0.10f) + Vector3.up * 9.81f;
+                        aDivert = (5.5f * zemPerp) / Mathf.Max(tGo * tGo, 0.008f) + Vector3.up * 9.81f;
                         aDivert -= Vector3.Dot(aDivert, vDir) * vDir;
                         float maxDivG = isMirv ? 48f : (dist < 12000f ? 38f : 32f);
                         float maxA = maxDivG * 9.81f;
@@ -709,20 +799,8 @@ namespace NukeOps.NX
                         aDivert -= Vector3.Dot(aDivert, vDir) * vDir;
                     }
                     missile.rb.AddForce(aDivert * missile.rb.mass, ForceMode.Force);
-
-                    // Swept-segment impact guard: prevents 3,000+ m/s (~60 m/tick) warhead from tunneling through targets!
-                    if (missile.IsServer && missile.IsArmed() && dist < Mathf.Max(vMag * Time.fixedDeltaTime * 2.5f, 80f))
-                    {
-                        Vector3 step = (mVel - lastKnownVel) * Time.fixedDeltaTime;
-                        float stepSq = step.sqrMagnitude;
-                        float u = stepSq > 1e-4f ? Mathf.Clamp01(Vector3.Dot(rel, step) / stepSq) : 0f;
-                        float closest = (rel - step * u).magnitude;
-                        float hitRad = Mathf.Clamp(targetRadius * 0.85f, 10f, 28f);
-                        if (closest <= hitRad)
-                        {
-                            missile.Detonate(mVel, true, false);
-                        }
-                    }
+                    // Direct impacts are resolved by stock Missile.DetectCollisions() (1.1*dt swept linecast)
+                    // so PenetrateObject -> ArmorPenetrate delivers full kinetic pierce damage at the hull.
                 }
             }
 
@@ -809,11 +887,11 @@ namespace NukeOps.NX
                 // Phase 3: Quasi-ballistic hypersonic terminal dive (3D ZEM-APN matched with OnFixedUpdate DACS trim)
                 Vector3 relVel = lastKnownVel - mVel;
                 float vc = Mathf.Max(-Vector3.Dot(relVel, rel / dist), spd * 0.6f);
-                float tGo = Mathf.Min(dist / Mathf.Max(vc, 200f), 16f);
+                float tGo = Mathf.Clamp(dist / Mathf.Max(vc, 200f), 0.04f, 16f);
                 Vector3 zem = rel + relVel * tGo;
                 Vector3 vDir = mVel / spd;
                 Vector3 zemPerp = zem - Vector3.Dot(zem, vDir) * vDir;
-                Vector3 aCmd = (5.0f * zemPerp) / Mathf.Max(tGo * tGo, 0.14f) + Vector3.up * 9.81f;
+                Vector3 aCmd = (5.0f * zemPerp) / Mathf.Max(tGo * tGo, 0.01f) + Vector3.up * 9.81f;
                 aCmd -= Vector3.Dot(aCmd, vDir) * vDir;
                 float maxA = 55f * 9.81f;
                 if (aCmd.magnitude > maxA) aCmd = aCmd.normalized * maxA;
@@ -833,50 +911,11 @@ namespace NukeOps.NX
                     return;
                 }
 
-                // Pass 1: Claim datalinked hostile surface units within 6.0 km (AD -> Ground -> Ship).
-                // Pass 2 (overflow): Once all stipulated priority datalinked targets are claimed, remaining RVs can freely
-                // acquire any unclaimed hostile surface unit within 6.5 km (still zero target stacking!).
-                float now = Time.time;
-                PruneClaims(now);
-                var primary = new List<Unit>();
-                var overflow = new List<Unit>();
-                UnitBuf.Clear();
-                BattlefieldGrid.GetUnitsInRangeNonAlloc(lastKnownPos, 6500f, UnitBuf);
-                foreach (var u in UnitBuf)
-                {
-                    if (u == null || u.disabled || u is Missile || u is Scenery) continue;
-                    if (missile.NetworkHQ != null && u.NetworkHQ == missile.NetworkHQ) continue;
-                    if (u.speed > 60f) continue;
-                    if (ClaimedTargets.TryGetValue(u.persistentID, out float exp) && exp > now) continue;
-                    if (missile.NetworkHQ != null && IsOnDatalink(missile.NetworkHQ, u))
-                        primary.Add(u);
-                    else
-                        overflow.Add(u);
-                }
-
-                float ScoreUnit(Unit u)
-                {
-                    bool ship = IsShipUnit(u);
-                    bool ad = !ship && IsAirDefenseUnit(u);
-                    float tier = ad ? 3000f : (!ship ? 2000f : 1000f);
-                    float val = u.definition != null ? u.definition.value * 5f : 0f;
-                    float d = Vector3.Distance(u.GlobalPosition() - lastKnownPos, Vector3.zero);
-                    return tier + val - d * 0.02f;
-                }
-                primary.Sort((a, b) => ScoreUnit(b).CompareTo(ScoreUnit(a)));
-                overflow.Sort((a, b) => ScoreUnit(b).CompareTo(ScoreUnit(a)));
-
-                var candidates = new List<Unit>(primary.Count + overflow.Count);
-                candidates.AddRange(primary);
-                candidates.AddRange(overflow);
-
-                var assigned = new Unit[6];
-                int uniqueCount = Mathf.Min(6, candidates.Count);
-                for (int i = 0; i < uniqueCount; i++)
-                {
-                    assigned[i] = candidates[i];
-                    ClaimedTargets[candidates[i].persistentID] = now + 25f;
-                }
+                // Only what our side knows (HeliosRules): the pilot's locks, then hostile units tracked now or remembered; spare RVs double up on the toughest
+                GatherTargets(missile.NetworkHQ, ownLock, locks, lastKnownPos, HeliosRules.Footprint, null);
+                var targets = TargetUnits.ToArray();
+                var share = HeliosRules.Allocate(TargetBuf, HeliosRules.RvCount);
+                var given = new int[targets.Length];
 
                 Unit ownerUnit = missile.owner != null ? missile.owner : (Unit)missile;
                 Vector3 baseVel = missile.rb != null ? missile.rb.velocity : missile.transform.forward * 1800f;
@@ -886,21 +925,23 @@ namespace NukeOps.NX
 
                 int spawned = 0;
                 float busSpd = Mathf.Clamp(baseVel.magnitude, 900f, 2400f);
-                for (int i = 0; i < 6; i++)
+                for (int i = 0; i < share.Length; i++)
                 {
                     float ang = Mathf.Deg2Rad * (i * 60f + 30f);
                     Vector3 radial = (right * Mathf.Sin(ang) + up * Mathf.Cos(ang)).normalized;
                     Vector3 spawnPos = missile.transform.position + fwd * 0.65f + radial * 0.16f;
 
-                    Unit tgt = assigned[i];
-                    GlobalPosition fallbackAim = tgt != null && !tgt.disabled
-                        ? tgt.GlobalPosition()
+                    Unit tgt = share[i] >= 0 ? targets[share[i]] : null;
+                    int before = share[i] >= 0 ? given[share[i]]++ : 0;
+                    GlobalPosition fallbackAim = Known(missile.NetworkHQ, tgt, out var known, out _, out _)
+                        ? known
                         : lastKnownPos + new Vector3(Mathf.Sin(ang) * 140f, 0f, Mathf.Cos(ang) * 140f);
 
                     // Post-Boost Vehicle (PBV) aim-and-kick: orient each RV cleanly toward its assigned datalinked target
                     Vector3 toRvTgt = (fallbackAim - missile.GlobalPosition()).normalized;
                     Vector3 ejectDir = Vector3.Slerp(fwd, toRvTgt, 0.55f).normalized;
-                    Vector3 ejectVel = ejectDir * busSpd + radial * 18f;
+                    // RVs on one target leave at slightly different speeds, so the first burst does not take the next with it
+                    Vector3 ejectVel = ejectDir * (busSpd * (1f - 0.04f * before)) + radial * 18f;
                     Quaternion rvRot = Quaternion.LookRotation(ejectDir, up);
 
                     Missile rv = NetworkSceneSingleton<Spawner>.i.SpawnMissile(rvDef, spawnPos, rvRot, ejectVel, tgt, ownerUnit);
@@ -908,12 +949,15 @@ namespace NukeOps.NX
                     {
                         if (tgt != null && !tgt.disabled) rv.SetTarget(tgt);
                         var rvc = rv.GetComponent<HeliosRvController>() ?? rv.gameObject.AddComponent<HeliosRvController>();
-                        rvc.Assign(rv, tgt, fallbackAim);
+                        rvc.Assign(rv, tgt, fallbackAim, locks);
+                        spawned++;
                     }
-                    spawned++;
                 }
 
-                Plugin.Log.LogInfo($"Helios-M dispensed {spawned}/6 kinetic RVs ({uniqueCount} unique targets claimed: {Mathf.Min(uniqueCount, primary.Count)} datalink priority + {Mathf.Max(0, uniqueCount - primary.Count)} free-acquire overflow)");
+                var plan = new List<string>();
+                for (int i = 0; i < targets.Length; i++)
+                    if (given[i] > 0) plan.Add($"{targets[i].unitName} x{given[i]}{(TargetBuf[i].lockRank >= 0 ? " (lock)" : "")}{(TargetBuf[i].remembered ? " (last known)" : "")}");
+                Plugin.Log.LogInfo($"Helios-M dispensed {spawned}/{share.Length} RVs: {(plan.Count > 0 ? string.Join(", ", plan) : "no known target, spread on the aim point")}");
                 missile.Networkdisabled = true;
                 UnityEngine.Object.Destroy(missile.gameObject, 4f);
             }
@@ -945,28 +989,31 @@ namespace NukeOps.NX
             float targetRadius = 8f;
             float lastDatalinkPoll;
             bool hasCustomAssign;
+            bool finsDeployed;
 
-            static bool IsAd(Unit u)
+            List<Unit> locks;
+
+            internal bool Dead => missile == null || missile.disabled;
+            internal Unit Target => assignedTarget;
+            internal FactionHQ Side => missile.NetworkHQ;
+
+            void OnDestroy() => LiveRvs.Remove(this);
+
+            void Aim(Unit target, GlobalPosition fallback)
             {
-                if (u == null) return false;
-                if (u.radar != null) return true;
-                string n = ((u.definition != null ? u.definition.unitName + " " + u.definition.jsonKey : "") + " " + u.name).ToLowerInvariant();
-                return n.Contains("sam") || n.Contains("radar") || n.Contains("aa") || n.Contains("shorad")
-                    || n.Contains("spaag") || n.Contains("stratolance") || n.Contains("boltstrike") || n.Contains("anubis")
-                    || n.Contains("linebreaker") || n.Contains("ciws") || n.Contains("missilelauncher");
+                assignedTarget = target;
+                if (target != null && !target.disabled) missile.SetTarget(target);
+                lastKnownPos = Known(missile.NetworkHQ, target, out var pos, out var vel, out _) ? pos : fallback;
+                lastKnownVel = vel;
+                targetRadius = target != null ? Mathf.Clamp(target.maxRadius, 6f, 32f) : 8f;
+                if (!LiveRvs.Contains(this)) LiveRvs.Add(this);
             }
 
-            static bool IsShip(Unit u) =>
-                u != null && u.GetType().Name.IndexOf("Ship", StringComparison.OrdinalIgnoreCase) >= 0;
-
-            public void Assign(Missile m, Unit target, GlobalPosition fallbackAim)
+            public void Assign(Missile m, Unit target, GlobalPosition fallbackAim, List<Unit> pilotLocks)
             {
                 missile = m;
-                assignedTarget = target;
-                if (target != null && !target.disabled) m.SetTarget(target);
-                lastKnownPos = target != null ? target.GlobalPosition() : fallbackAim;
-                lastKnownVel = target != null && target.rb != null ? target.rb.velocity : Vector3.zero;
-                targetRadius = target != null ? Mathf.Clamp(target.maxRadius, 6f, 32f) : 8f;
+                locks = pilotLocks;
+                Aim(target, fallbackAim);
                 hasCustomAssign = true;
                 F_GLimit?.SetValue(m, 48f);
                 F_PierceDamage?.SetValue(m, 9500f);
@@ -985,11 +1032,7 @@ namespace NukeOps.NX
                 m.SetTorque(9.0f, 115f);
                 if (!hasCustomAssign)
                 {
-                    assignedTarget = target;
-                    if (target != null && !target.disabled) m.SetTarget(target);
-                    lastKnownPos = target != null ? target.GlobalPosition() : aimpoint;
-                    lastKnownVel = target != null && target.rb != null ? target.rb.velocity : Vector3.zero;
-                    targetRadius = target != null ? Mathf.Clamp(target.maxRadius, 6f, 32f) : 8f;
+                    Aim(target, aimpoint);
                     hasCustomAssign = true;
                 }
             }
@@ -997,42 +1040,27 @@ namespace NukeOps.NX
             void RefreshDatalinkOnly()
             {
                 if (missile == null) return;
-                // If unassigned or target destroyed, claim highest-priority unclaimed datalinked target first,
-                // then freely acquire any unclaimed hostile surface unit within 5 km (never stacking targets!)
-                if ((assignedTarget == null || assignedTarget.disabled) && missile.IsServer && Time.time - lastDatalinkPoll > 0.30f)
+                // Its target is gone, or it never had one: take another that our side knows of and that it can still turn onto
+                if ((assignedTarget == null || assignedTarget.disabled) && missile.IsServer && missile.rb != null && Time.time - lastDatalinkPoll > 0.30f)
                 {
                     lastDatalinkPoll = Time.time;
-                    float now = Time.time;
-                    PruneClaims(now);
-                    UnitBuf.Clear();
-                    BattlefieldGrid.GetUnitsInRangeNonAlloc(lastKnownPos, 5000f, UnitBuf);
-                    Unit best = null;
-                    float bestScore = float.NegativeInfinity;
-                    foreach (var u in UnitBuf)
+                    GlobalPosition from = missile.GlobalPosition();
+                    float speed = missile.rb.velocity.magnitude;
+                    Vector3 dir = missile.rb.velocity / Mathf.Max(speed, 1f);
+                    GatherTargets(missile.NetworkHQ, null, locks, lastKnownPos, HeliosRules.RetaskRadius, at =>
                     {
-                        if (u == null || u.disabled || u is Missile || u is Scenery) continue;
-                        if (missile.NetworkHQ != null && u.NetworkHQ == missile.NetworkHQ) continue;
-                        if (u.speed > 60f) continue;
-                        if (ClaimedTargets.TryGetValue(u.persistentID, out float exp) && exp > now) continue;
-                        bool dl = missile.NetworkHQ != null && IsOnDatalink(missile.NetworkHQ, u);
-                        bool ship = IsShip(u);
-                        bool ad = !ship && IsAd(u);
-                        float tier = (dl ? 10000f : 0f) + (ad ? 3000f : (!ship ? 2000f : 1000f));
-                        float sc = tier + (u.definition != null ? u.definition.value * 5f : 0f)
-                                 - Vector3.Distance(u.GlobalPosition() - lastKnownPos, Vector3.zero) * 0.02f;
-                        if (sc > bestScore) { bestScore = sc; best = u; }
-                    }
-                    if (best != null)
-                    {
-                        assignedTarget = best;
-                        ClaimedTargets[best.persistentID] = now + 20f;
-                        missile.SetTarget(best);
-                    }
+                        Vector3 to = at - from;
+                        float along = Vector3.Dot(to, dir);
+                        return HeliosRules.CanReach(along, (to - along * dir).magnitude, speed);
+                    });
+                    int pick = HeliosRules.Retask(TargetBuf);
+                    if (pick >= 0) Aim(TargetUnits[pick], lastKnownPos);
                 }
+                lastKnownVel = Vector3.zero;
                 if (assignedTarget != null && !assignedTarget.disabled)
                 {
-                    lastKnownPos = assignedTarget.GlobalPosition();
-                    lastKnownVel = assignedTarget.rb != null ? assignedTarget.rb.velocity : Vector3.zero;
+                    if (Known(missile.NetworkHQ, assignedTarget, out var pos, out var vel, out _)) lastKnownPos = pos;
+                    lastKnownVel = vel;
                     targetRadius = Mathf.Clamp(assignedTarget.maxRadius, 6f, 32f);
                 }
             }
@@ -1040,6 +1068,17 @@ namespace NukeOps.NX
             public void OnFixedUpdate()
             {
                 if (missile == null || missile.disabled || missile.rb == null) return;
+                // Because BeforeOpticalSeek bypasses stock OpticalSeeker.Seek(), deploy fins, set tangible, and arm here every tick
+                if (!finsDeployed && missile.timeSinceSpawn >= 0.15f)
+                {
+                    missile.DeployFins();
+                    finsDeployed = true;
+                }
+                if (!missile.IsTangible() && missile.timeSinceSpawn >= 0.25f)
+                    missile.SetTangible(true);
+                if (!missile.IsArmed() && missile.timeSinceSpawn >= 0.45f)
+                    missile.Arm();
+
                 RefreshDatalinkOnly();
 
                 Vector3 mVel = missile.rb.velocity;
@@ -1054,26 +1093,16 @@ namespace NukeOps.NX
                 // High-authority MaRV trim-flap / DACS divert (48G) so Mach 5-8 RVs steer crisply onto datalinked targets
                 Vector3 relVel = lastKnownVel - mVel;
                 float vc = Mathf.Max(-Vector3.Dot(relVel, rel / Mathf.Max(dist, 1f)), vMag * 0.55f);
-                float tGo = Mathf.Clamp(dist / Mathf.Max(vc, 150f), 0.06f, 25f);
+                float tGo = Mathf.Clamp(dist / Mathf.Max(vc, 150f), 0.04f, 25f);
                 Vector3 zem = rel + relVel * tGo;
                 Vector3 zemPerp = zem - Vector3.Dot(zem, vDir) * vDir;
-                Vector3 aDivert = (5.4f * zemPerp) / Mathf.Max(tGo * tGo, 0.10f) + Vector3.up * 9.81f;
+                Vector3 aDivert = (5.4f * zemPerp) / Mathf.Max(tGo * tGo, 0.008f) + Vector3.up * 9.81f;
                 aDivert -= Vector3.Dot(aDivert, vDir) * vDir;
-                float maxA = 48f * 9.81f;
+                float maxA = HeliosRules.DivertG * 9.81f;
                 if (aDivert.magnitude > maxA) aDivert = aDivert.normalized * maxA;
                 missile.rb.AddForce(aDivert * missile.rb.mass, ForceMode.Force);
-
-                // Swept-segment kinetic impact guard against tunneling at Mach 5-8
-                if (missile.IsServer && missile.IsArmed() && dist < Mathf.Max(vMag * Time.fixedDeltaTime * 2.5f, 65f))
-                {
-                    Vector3 step = (mVel - lastKnownVel) * Time.fixedDeltaTime;
-                    float stepSq = step.sqrMagnitude;
-                    float u = stepSq > 1e-4f ? Mathf.Clamp01(Vector3.Dot(rel, step) / stepSq) : 0f;
-                    float closest = (rel - step * u).magnitude;
-                    float hitRad = Mathf.Clamp(targetRadius * 0.80f, 8f, 22f);
-                    if (closest <= hitRad)
-                        missile.Detonate(mVel, true, false);
-                }
+                // Direct impacts are resolved by stock Missile.DetectCollisions() (1.1*dt swept linecast)
+                // so PenetrateObject -> ArmorPenetrate delivers full 9,500 kinetic pierce damage at the hull.
             }
 
             public void HandleSeek()
@@ -1099,45 +1128,602 @@ namespace NukeOps.NX
         }
 
         // =========================================================================
-        // 6. SEA WRAITH (HW_ashm) — Stealth Supersonic Sea-Skimmer + Smooth Wide Sweeping Terminal Arcs
+        // 6. SEA WRAITH (HW_ashm) — Ultra-Low Sea-Skimmer, Multi-Point Terrain Following,
+        //    Coordinated Multi-Axis Salvo Attacks, TOT Arrival Sync, Kill Adaptation & Warhead Arming
         // =========================================================================
+        sealed class SeaWraithSalvo
+        {
+            public readonly int WaveId;
+            public readonly uint TargetKey;
+            public readonly int HqKey;
+            public readonly uint Seed;
+            public readonly float CreatedAt;
+            public float CoordEnteredAt;
+            public readonly List<AShMController> Members = new List<AShMController>(8);
+            public readonly List<SeaWraithRules.SalvoMember> Scratch = new List<SeaWraithRules.SalvoMember>(8);
+            public SeaWraithRules.Vec2 Axis;
+            public bool AxisInitialized;
+            public int PreferredSide;
+            public float LeftMaskScore;
+            public float RightMaskScore;
+            public float TargetTtg;
+            public float LastRoleSync;
+            public float LastTotSync;
+            public float LastTerrainScan;
+            public bool Dirty;
+
+            public SeaWraithSalvo(int waveId, uint targetKey, int hqKey, float now)
+            {
+                WaveId = waveId;
+                TargetKey = targetKey;
+                HqKey = hqKey;
+                CreatedAt = now;
+                Seed = SeaWraithRules.MixSeed(waveId, targetKey, (int)(now * 100f));
+                PreferredSide = (Seed & 1u) == 0u ? -1 : +1;
+                Dirty = true;
+            }
+        }
+
+        static class SeaWraithSalvoCoordinator
+        {
+            static int nextSerial;
+            static int nextWaveId;
+            static readonly List<SeaWraithSalvo> ActiveSalvos = new List<SeaWraithSalvo>(16);
+
+            public static int NextSerial() => ++nextSerial;
+
+            public static uint TargetKeyOf(Unit tgt, GlobalPosition aim)
+            {
+                if (tgt != null) return unchecked((uint)tgt.persistentID.Id);
+                int qx = Mathf.RoundToInt(aim.x / 1500f);
+                int qz = Mathf.RoundToInt(aim.z / 1500f);
+                return unchecked((uint)((qx * 73856093) ^ (qz * 19349663) ^ 0x5A5A));
+            }
+
+            public static int HqKeyOf(FactionHQ hq) => hq != null ? hq.GetInstanceID() : 0;
+
+            public static SeaWraithSalvo Join(AShMController ctrl, uint targetKey, int hqKey, GlobalPosition targetPos)
+            {
+                float now = Time.time;
+                PruneDead();
+
+                Vector3 rel = targetPos - ctrl.MissilePos;
+                float dist = new Vector2(rel.x, rel.z).magnitude;
+                float myNomTtg = dist / SeaWraithRules.NominalCruiseSpeed;
+
+                SeaWraithSalvo best = null;
+                float bestDiff = SeaWraithRules.WaveJoinEtaWindow;
+                for (int i = 0; i < ActiveSalvos.Count; i++)
+                {
+                    var s = ActiveSalvos[i];
+                    if (s.TargetKey != targetKey || s.HqKey != hqKey || s.Members.Count == 0) continue;
+
+                    // Compute existing salvo's min distance and representative ETA
+                    float minD = float.PositiveInfinity;
+                    float refTtg = s.TargetTtg;
+                    if (refTtg <= 0.1f)
+                    {
+                        float sum = 0f;
+                        int cnt = 0;
+                        for (int j = 0; j < s.Members.Count; j++)
+                        {
+                            var m = s.Members[j];
+                            if (!m.IsAlive) continue;
+                            float d = m.CurrentHorizDist(targetPos);
+                            if (d < minD) minD = d;
+                            sum += d / SeaWraithRules.NominalCruiseSpeed;
+                            cnt++;
+                        }
+                        if (cnt == 0) continue;
+                        refTtg = sum / cnt;
+                    }
+                    else
+                    {
+                        for (int j = 0; j < s.Members.Count; j++)
+                        {
+                            var m = s.Members[j];
+                            if (!m.IsAlive) continue;
+                            float d = m.CurrentHorizDist(targetPos);
+                            if (d < minD) minD = d;
+                        }
+                    }
+
+                    // Do not drag a wave that has already committed to final terminal run (< 4 km)
+                    if (minD < 4000f && Math.Abs(myNomTtg - refTtg) > 4.5f) continue;
+
+                    float diff = Math.Abs(myNomTtg - refTtg);
+                    if (diff <= bestDiff)
+                    {
+                        bestDiff = diff;
+                        best = s;
+                    }
+                }
+
+                if (best == null)
+                {
+                    best = new SeaWraithSalvo(++nextWaveId, targetKey, hqKey, now);
+                    ActiveSalvos.Add(best);
+                }
+
+                if (!best.Members.Contains(ctrl))
+                {
+                    best.Members.Add(ctrl);
+                    best.Dirty = true;
+                }
+                return best;
+            }
+
+            public static void Leave(SeaWraithSalvo salvo, AShMController ctrl)
+            {
+                if (salvo == null) return;
+                if (salvo.Members.Remove(ctrl))
+                    salvo.Dirty = true;
+                if (salvo.Members.Count == 0)
+                    ActiveSalvos.Remove(salvo);
+            }
+
+            public static void UpdateSalvo(SeaWraithSalvo salvo, GlobalPosition targetPos, bool isShipTarget, float now)
+            {
+                if (salvo == null) return;
+
+                // Prune any dead or shot-down members -> triggers immediate role adaptation!
+                for (int i = salvo.Members.Count - 1; i >= 0; i--)
+                {
+                    var m = salvo.Members[i];
+                    if (m == null || !m.IsAlive)
+                    {
+                        salvo.Members.RemoveAt(i);
+                        salvo.Dirty = true;
+                    }
+                }
+                if (salvo.Members.Count == 0)
+                {
+                    ActiveSalvos.Remove(salvo);
+                    return;
+                }
+
+                // Compute salvo centroid and min/max distances
+                float cx = 0f, cz = 0f;
+                float minDist = float.PositiveInfinity, maxDist = 0f;
+                for (int i = 0; i < salvo.Members.Count; i++)
+                {
+                    var p = salvo.Members[i].MissilePos;
+                    cx += p.x;
+                    cz += p.z;
+                    float d = salvo.Members[i].CurrentHorizDist(targetPos);
+                    if (d < minDist) minDist = d;
+                    if (d > maxDist) maxDist = d;
+                }
+                cx /= salvo.Members.Count;
+                cz /= salvo.Members.Count;
+
+                var toTarget = new SeaWraithRules.Vec2(targetPos.x - cx, targetPos.z - cz);
+                if (toTarget.SqrMag > 100f)
+                {
+                    var curAxis = toTarget.Normalized();
+                    if (!salvo.AxisInitialized)
+                    {
+                        salvo.Axis = curAxis;
+                        salvo.AxisInitialized = true;
+                    }
+                    else if (minDist > 5000f)
+                    {
+                        // Gently track slow ship motion without rotating the flank reference frame abruptly
+                        salvo.Axis = (salvo.Axis * 0.96f + curAxis * 0.04f).Normalized();
+                    }
+                }
+
+                // Terrain-masking scan for ship targets: favour the flank side where islands/land hide the missiles from ship radar
+                if (isShipTarget && maxDist > 6500f && maxDist <= 28000f && (salvo.LastTerrainScan <= 0f || now - salvo.LastTerrainScan >= 2.0f))
+                {
+                    salvo.LastTerrainScan = now;
+                    ScanTerrainMasking(salvo, targetPos, maxDist);
+                }
+
+                // Mark coordination entry time once the salvo actually reaches the 22 km split zone (matters for 35-50 km shots!)
+                if (salvo.CoordEnteredAt <= 0f && minDist <= SeaWraithRules.CoordEntryRange)
+                {
+                    salvo.CoordEnteredAt = now;
+                    salvo.Dirty = true;
+                }
+
+                // Role assignment & shootdown adaptation (anti-ship salvos)
+                if (isShipTarget && (salvo.Dirty || now - salvo.LastRoleSync >= 0.40f))
+                {
+                    bool wasDirty = salvo.Dirty;
+                    salvo.LastRoleSync = now;
+                    salvo.Dirty = false;
+                    var right = SeaWraithRules.Vec2.RightOf(salvo.Axis);
+                    salvo.Scratch.Clear();
+                    for (int i = 0; i < salvo.Members.Count; i++)
+                    {
+                        var m = salvo.Members[i];
+                        var mp = m.MissilePos;
+                        var fromTgt = new SeaWraithRules.Vec2(mp.x - targetPos.x, mp.z - targetPos.z);
+                        float dist = fromTgt.Mag;
+                        float cross = SeaWraithRules.Vec2.Dot(fromTgt, right);
+                        bool locked = dist < SeaWraithRules.RoleLockRange || m.IsCommittedTerminal;
+                        salvo.Scratch.Add(new SeaWraithRules.SalvoMember
+                        {
+                            Serial = m.Serial,
+                            DistToTarget = dist,
+                            CrossTrack = cross,
+                            Speed = m.CurrentSpeed,
+                            RemainingPath = m.EstimatedRemainingPath,
+                            Role = m.AssignedRole,
+                            Lane = m.AssignedLane,
+                            HasRole = m.HasAssignedRole,
+                            Locked = locked,
+                        });
+                    }
+
+                    // Only do full geometric rebalance when membership/terrain preference actually changed early on
+                    float refT = salvo.CoordEnteredAt > 0f ? salvo.CoordEnteredAt : salvo.CreatedAt;
+                    bool allowFullRebalance = wasDirty && (now - refT < 6.0f) && minDist > 11000f;
+                    SeaWraithRules.AssignAndAdaptRoles(salvo.Scratch, salvo.PreferredSide, allowFullRebalance);
+                    for (int i = 0; i < salvo.Members.Count; i++)
+                        salvo.Members[i].ApplyRoleAssignment(salvo.Scratch[i].Role, salvo.Scratch[i].Lane, targetPos, salvo.Axis, salvo.PreferredSide);
+                }
+
+                // Time-On-Target arrival sync (both anti-ship and coordinated ground salvos)
+                if (now - salvo.LastTotSync >= 0.10f)
+                {
+                    salvo.LastTotSync = now;
+                    salvo.Scratch.Clear();
+                    for (int i = 0; i < salvo.Members.Count; i++)
+                    {
+                        var m = salvo.Members[i];
+                        m.RefreshPathEstimate(targetPos);
+                        salvo.Scratch.Add(new SeaWraithRules.SalvoMember
+                        {
+                            Serial = m.Serial,
+                            DistToTarget = m.CurrentHorizDist(targetPos),
+                            Speed = m.CurrentSpeed,
+                            RemainingPath = m.EstimatedRemainingPath,
+                            Role = m.AssignedRole,
+                            Lane = m.AssignedLane,
+                        });
+                    }
+                    salvo.TargetTtg = SeaWraithRules.ComputeSalvoTargetTtg(salvo.Scratch);
+                }
+            }
+
+            static void ScanTerrainMasking(SeaWraithSalvo salvo, GlobalPosition targetPos, float maxDist)
+            {
+                if (!salvo.AxisInitialized) return;
+                Vector3 shipLocal = targetPos.ToLocalPosition();
+                Vector3 radarOrigin = new Vector3(shipLocal.x, Mathf.Max(shipLocal.y, Datum.LocalSeaY) + 22f, shipLocal.z);
+                int mask = PhysicsLayers.AutopilotAvoid.value;
+                var back = new SeaWraithRules.Vec2(-salvo.Axis.X, -salvo.Axis.Z);
+                var right = SeaWraithRules.Vec2.RightOf(salvo.Axis);
+
+                float EvalSide(int side)
+                {
+                    float score = 0f;
+                    float span = Mathf.Clamp(maxDist * 0.72f, 5500f, 15500f);
+                    float[] fracs = { 0.28f, 0.50f, 0.74f, 0.96f };
+                    float[] degs = { 34f, 44f, 38f, 24f };
+                    for (int i = 0; i < fracs.Length; i++)
+                    {
+                        float r = span * fracs[i];
+                        float rad = degs[i] * Mathf.Deg2Rad;
+                        var off = (back * Mathf.Cos(rad) + right * (side * Mathf.Sin(rad))) * r;
+                        Vector3 probeLocal = new Vector3(shipLocal.x + off.X, Datum.LocalSeaY, shipLocal.z + off.Z);
+
+                        float groundLocalY = Datum.LocalSeaY;
+                        if (Physics.Linecast(probeLocal + Vector3.up * 4000f, probeLocal - Vector3.up * 500f, out var gHit, mask))
+                            groundLocalY = Mathf.Max(gHit.point.y, Datum.LocalSeaY);
+
+                        float elevAboveSea = groundLocalY - Datum.LocalSeaY;
+                        Vector3 probePoint = new Vector3(probeLocal.x, groundLocalY + 14f, probeLocal.z);
+
+                        // Check if terrain blocks ship radar line-of-sight to this corridor point
+                        Vector3 toProbe = probePoint - radarOrigin;
+                        float d = toProbe.magnitude;
+                        if (d > 250f)
+                        {
+                            Vector3 checkEnd = radarOrigin + toProbe * ((d - 60f) / d);
+                            if (Physics.Linecast(radarOrigin, checkEnd, mask))
+                                score += elevAboveSea < 350f ? 0.25f : 0.08f;
+                        }
+                    }
+                    return score;
+                }
+
+                salvo.LeftMaskScore = EvalSide(-1);
+                salvo.RightMaskScore = EvalSide(+1);
+                int newPref = SeaWraithRules.ChoosePreferredSide(salvo.LeftMaskScore, salvo.RightMaskScore, salvo.Seed);
+                if (newPref != salvo.PreferredSide)
+                {
+                    salvo.PreferredSide = newPref;
+                    if (maxDist > 13000f)
+                        salvo.Dirty = true;
+                }
+            }
+
+            static void PruneDead()
+            {
+                for (int i = ActiveSalvos.Count - 1; i >= 0; i--)
+                {
+                    var s = ActiveSalvos[i];
+                    for (int j = s.Members.Count - 1; j >= 0; j--)
+                    {
+                        if (s.Members[j] == null || !s.Members[j].IsAlive)
+                        {
+                            s.Members.RemoveAt(j);
+                            s.Dirty = true;
+                        }
+                    }
+                    if (s.Members.Count == 0)
+                        ActiveSalvos.RemoveAt(i);
+                }
+            }
+        }
+
         sealed class AShMController : MonoBehaviour
         {
             Missile missile;
             OpticalSeekerCruiseMissile seeker;
+            FactionHQ targetHQAtLaunch;
+            Transform targetPart;
             GlobalPosition lastKnownPos;
             Vector3 lastKnownVel;
-            float phaseOffset;
             bool isGroundTarget;
             bool committedDive;
+
+            int serial;
+            uint targetKey;
+            SeaWraithSalvo salvo;
+            SeaWraithRules.Role role = SeaWraithRules.Role.LateJink;
+            int lane;
+            bool hasRole;
+            bool hasFlankPlan;
+            SeaWraithRules.FlankPlan flankPlan;
+            SeaWraithRules.JinkState jinkState;
+            SeaWraithRules.AltitudeState altState;
+            float groundWeavePhase;
+            float groundWeaveOmega;
+            float lastRadarAltTick;
+            float lastFlankStretch = 1.0f;
+            float estRemainingPath;
+            readonly SeaWraithRules.TerrainSample[] terrainSamples = new SeaWraithRules.TerrainSample[Math.Max(SeaWraithRules.LookaheadSeconds.Length, SeaWraithRules.TerminalSampleFractions.Length)];
+
+            public int Serial => serial;
+            public bool IsAlive => this != null && missile != null && !missile.disabled && missile.rb != null;
+            public GlobalPosition MissilePos => missile != null ? missile.GlobalPosition() : default;
+            public float CurrentSpeed => missile != null ? Mathf.Max(missile.speed, 120f) : SeaWraithRules.NominalCruiseSpeed;
+            public SeaWraithRules.Role AssignedRole => role;
+            public int AssignedLane => lane;
+            public bool HasAssignedRole => hasRole;
+            public float EstimatedRemainingPath => estRemainingPath;
+            public bool IsCommittedTerminal => committedDive || (role == SeaWraithRules.Role.PopUpDive && hasRole && CurrentHorizDist(lastKnownPos) <= SeaWraithRules.PopUpStartRange);
 
             static bool IsShipUnit(Unit u)
             {
                 return u != null && u.GetType().Name.IndexOf("Ship", StringComparison.OrdinalIgnoreCase) >= 0;
             }
 
+            public float CurrentHorizDist(GlobalPosition tgt)
+            {
+                if (missile == null) return 0f;
+                Vector3 d = tgt - missile.GlobalPosition();
+                return new Vector2(d.x, d.z).magnitude;
+            }
+
             public void Setup(Missile m, OpticalSeekerCruiseMissile s, Unit target, GlobalPosition aim)
             {
                 missile = m;
                 seeker = s;
+                serial = SeaWraithSalvoCoordinator.NextSerial();
+                targetHQAtLaunch = target != null ? target.NetworkHQ : (F_CmTargetHQAtLaunch?.GetValue(s) as FactionHQ);
+                targetPart = target != null ? target.GetRandomPart() : null;
                 lastKnownPos = target != null ? target.GlobalPosition() : aim;
                 lastKnownVel = target != null && target.rb != null ? target.rb.velocity : Vector3.zero;
-                phaseOffset = (m.GetInstanceID() & 7) * 0.7854f; // de-sync salvo arcs so multiple missiles weave smoothly out of phase
                 isGroundTarget = target != null ? !IsShipUnit(target) : (aim.y > 4.0f);
                 committedDive = false;
+                hasRole = false;
+                hasFlankPlan = false;
+                jinkState = default;
+                altState = default;
+
+                targetKey = SeaWraithSalvoCoordinator.TargetKeyOf(target, lastKnownPos);
+                uint gSeed = SeaWraithRules.MixSeed(serial, targetKey, 0x7E3B);
+                groundWeavePhase = SeaWraithRules.NextRange(ref gSeed, 0f, Mathf.PI * 2f);
+                groundWeaveOmega = SeaWraithRules.NextRange(ref gSeed, 1.15f, 1.65f);
+                estRemainingPath = CurrentHorizDist(lastKnownPos);
+
+                if (m.LocalSim)
+                    salvo = SeaWraithSalvoCoordinator.Join(this, targetKey, SeaWraithSalvoCoordinator.HqKeyOf(m.NetworkHQ), lastKnownPos);
+            }
+
+            void OnDisable()
+            {
+                if (salvo != null)
+                {
+                    SeaWraithSalvoCoordinator.Leave(salvo, this);
+                    salvo = null;
+                }
+            }
+
+            void OnDestroy()
+            {
+                if (salvo != null)
+                {
+                    SeaWraithSalvoCoordinator.Leave(salvo, this);
+                    salvo = null;
+                }
+            }
+
+            public void ApplyRoleAssignment(SeaWraithRules.Role newRole, int newLane, GlobalPosition targetPos, SeaWraithRules.Vec2 salvoAxis, int preferredSide)
+            {
+                bool changed = !hasRole || role != newRole || lane != newLane;
+                role = newRole;
+                lane = newLane;
+                hasRole = true;
+
+                if (changed)
+                {
+                    if (role == SeaWraithRules.Role.FlankLeft || role == SeaWraithRules.Role.FlankRight)
+                    {
+                        int side = role == SeaWraithRules.Role.FlankLeft ? -1 : +1;
+                        float sideBonus = side < 0 ? (salvo != null ? salvo.LeftMaskScore : 0f) : (salvo != null ? salvo.RightMaskScore : 0f);
+                        float d = CurrentHorizDist(targetPos);
+                        flankPlan = SeaWraithRules.ComputeFlankPlan(
+                            new SeaWraithRules.Vec2(targetPos.x, targetPos.z),
+                            salvoAxis,
+                            d,
+                            side,
+                            lane,
+                            lastFlankStretch,
+                            sideBonus);
+                        hasFlankPlan = true;
+                    }
+                    else
+                    {
+                        hasFlankPlan = false;
+                    }
+                }
+            }
+
+            public void RefreshPathEstimate(GlobalPosition targetPos)
+            {
+                if (missile == null) return;
+                var mp = missile.GlobalPosition();
+                estRemainingPath = SeaWraithRules.EstimateRemainingPath(
+                    new SeaWraithRules.Vec2(mp.x, mp.z),
+                    new SeaWraithRules.Vec2(targetPos.x, targetPos.z),
+                    isGroundTarget ? SeaWraithRules.Role.LowStraight : role,
+                    flankPlan,
+                    hasFlankPlan);
+            }
+
+            void SampleForwardTerrain(Vector3 localPos, Vector3 horizDir, float speed, float hDist, out float curGroundGlobalY, out bool curOverLand, out int sampleCount)
+            {
+                int mask = PhysicsLayers.AutopilotAvoid.value;
+                float seaLocalY = Datum.LocalSeaY;
+
+                // Ground height directly beneath missile
+                curGroundGlobalY = 0f;
+                curOverLand = false;
+                if (Physics.Linecast(localPos + Vector3.up * 20f, new Vector3(localPos.x, seaLocalY - 10f, localPos.z), out var underHit, mask))
+                {
+                    float gY = underHit.point.y - seaLocalY;
+                    if (gY > 0.5f)
+                    {
+                        curGroundGlobalY = gY;
+                        curOverLand = true;
+                    }
+                }
+
+                float maxProbeDist = Mathf.Max(hDist - 120f, 100f);
+                sampleCount = 0;
+                float prevDist = 0f;
+                for (int i = 0; i < SeaWraithRules.LookaheadSeconds.Length; i++)
+                {
+                    float d = Mathf.Clamp(speed * SeaWraithRules.LookaheadSeconds[i], 100f, Mathf.Min(maxProbeDist, 4500f));
+                    if (d <= prevDist + 45f) continue;
+                    prevDist = d;
+
+                    Vector3 probe = localPos + horizDir * d;
+                    float gGlobalY = 0f;
+                    bool isLand = false;
+                    if (Physics.Linecast(new Vector3(probe.x, seaLocalY + 5000f, probe.z), new Vector3(probe.x, seaLocalY - 50f, probe.z), out var hit, mask))
+                    {
+                        float hy = hit.point.y - seaLocalY;
+                        if (hy > 0.5f)
+                        {
+                            gGlobalY = hy;
+                            isLand = true;
+                        }
+                    }
+                    terrainSamples[sampleCount++] = new SeaWraithRules.TerrainSample(d, gGlobalY, isLand);
+                }
+            }
+
+            void SampleTerminalTerrain(Vector3 localPos, Vector3 horizDir, float hDist, out float curGroundGlobalY, out bool curOverLand, out int sampleCount)
+            {
+                int mask = PhysicsLayers.AutopilotAvoid.value;
+                float seaLocalY = Datum.LocalSeaY;
+
+                curGroundGlobalY = 0f;
+                curOverLand = false;
+                if (Physics.Linecast(localPos + Vector3.up * 50f, new Vector3(localPos.x, seaLocalY - 10f, localPos.z), out var underHit, mask))
+                {
+                    float gY = underHit.point.y - seaLocalY;
+                    if (gY > 0.5f)
+                    {
+                        curGroundGlobalY = gY;
+                        curOverLand = true;
+                    }
+                }
+
+                float maxProbeDist = Mathf.Min(hDist - 30f, 7500f);
+                sampleCount = 0;
+                if (maxProbeDist < 50f) return;
+
+                float prevDist = 0f;
+                var fracs = SeaWraithRules.TerminalSampleFractions;
+                for (int i = 0; i < fracs.Length && sampleCount < terrainSamples.Length; i++)
+                {
+                    float d = Mathf.Clamp(hDist * fracs[i], 45f, maxProbeDist);
+                    if (d <= prevDist + 30f) continue;
+                    prevDist = d;
+
+                    Vector3 probe = localPos + horizDir * d;
+                    float gGlobalY = 0f;
+                    bool isLand = false;
+                    if (Physics.Linecast(new Vector3(probe.x, seaLocalY + 5000f, probe.z), new Vector3(probe.x, seaLocalY - 50f, probe.z), out var hit, mask))
+                    {
+                        float hy = hit.point.y - seaLocalY;
+                        if (hy > 0.5f)
+                        {
+                            gGlobalY = hy;
+                            isLand = true;
+                        }
+                    }
+                    terrainSamples[sampleCount++] = new SeaWraithRules.TerrainSample(d, gGlobalY, isLand);
+                }
             }
 
             public bool HandleSeek()
             {
-                if (missile == null || seeker == null || !missile.LocalSim) return false;
-                if (F_CmGuidance != null && !(bool)F_CmGuidance.GetValue(seeker)) return false;
+                if (missile == null || seeker == null || !missile.LocalSim || missile.rb == null) return false;
 
+                // Ensure folding wings deploy even if we take over early
+                if (F_CmFinsDeployed != null && !(bool)F_CmFinsDeployed.GetValue(seeker) && missile.timeSinceSpawn > 0.4f)
+                {
+                    missile.DeployFins();
+                    F_CmFinsDeployed.SetValue(seeker, true);
+                }
+                if (F_CmGuidance != null && !(bool)F_CmGuidance.GetValue(seeker))
+                    return false;
+
+                // Refresh target position/velocity and guard against friendly-capture hits
                 Unit tgt = F_SeekerTarget?.GetValue(seeker) as Unit;
                 if (tgt != null && !tgt.disabled)
                 {
-                    lastKnownPos = tgt.GlobalPosition();
-                    lastKnownVel = tgt.rb != null ? tgt.rb.velocity : Vector3.zero;
+                    if (targetHQAtLaunch != null && tgt.NetworkHQ != targetHQAtLaunch && tgt.NetworkHQ == missile.NetworkHQ && missile.timeSinceSpawn > 10f)
+                    {
+                        missile.Detonate(missile.rb.velocity, false, false);
+                        return true;
+                    }
                     isGroundTarget = !IsShipUnit(tgt);
+                    if (targetPart == null)
+                        targetPart = (F_CmTargetPart?.GetValue(seeker) as Transform) ?? tgt.GetRandomPart();
+
+                    GlobalPosition? hqPos = missile.NetworkHQ != null ? missile.NetworkHQ.GetKnownPosition(tgt) : null;
+                    float roughDist = Vector3.Distance(tgt.GlobalPosition() - missile.GlobalPosition(), Vector3.zero);
+                    if (roughDist <= 12500f || hqPos == null || tgt.LineOfSight(missile.transform.position, 1000f))
+                    {
+                        lastKnownPos = tgt.GlobalPosition();
+                        lastKnownVel = tgt.rb != null ? tgt.rb.velocity : Vector3.zero;
+                    }
+                    else
+                    {
+                        lastKnownPos = hqPos.Value;
+                        lastKnownVel = tgt.rb != null ? tgt.rb.velocity : Vector3.zero;
+                    }
+                    F_CmKnownPos?.SetValue(seeker, lastKnownPos);
                 }
                 else if (F_CmKnownPos != null)
                 {
@@ -1149,72 +1735,262 @@ namespace NukeOps.NX
                 Vector3 delta = lastKnownPos - mPos;
                 float dist = delta.magnitude;
 
-                // Outside 9.5 km: let native OpticalSeekerCruiseMissile fly ultra-low terrain/sea-skimming cruise
-                if (dist > 9500f || missile.timeSinceSpawn < 3.0f)
+                // WARHEAD ARMING FIX: arm reliably once clear of launcher and approaching target (never arrive unarmed!)
+                if (SeaWraithRules.ShouldArm(missile.timeSinceSpawn, dist, missile.IsArmed()))
+                    missile.Arm();
+                if (!missile.IsTangible() && missile.timeSinceSpawn > 1.0f)
+                    missile.SetTangible(true);
+
+                // First 2.2 s: let booster clear the aircraft and wings unfold cleanly
+                if (missile.timeSinceSpawn < 2.2f)
                     return false;
 
-                float spd = Mathf.Max(missile.speed, 220f);
+                // Keep radarAlt fresh at low altitude so ship radar sea-clutter (1/radarAlt^2) reflects true 3.5-5 m skim
+                float now = Time.time;
+                if (mPos.y < 140f && now - lastRadarAltTick >= 0.10f)
+                {
+                    lastRadarAltTick = now;
+                    missile.UpdateRadarAlt();
+                }
+
+                // Respect player-assigned tactical waypoints outside coordination range
+                bool hasCustomWaypoint = false;
+                GlobalPosition navGoal = lastKnownPos;
+                if (dist > SeaWraithRules.CoordEntryRange && F_CmAimPos != null)
+                {
+                    var wp = (GlobalPosition)F_CmAimPos.GetValue(seeker);
+                    if (wp != default && !FastMath.InRange(wp, lastKnownPos, 600f) && !seeker.CheckWaypoint())
+                    {
+                        hasCustomWaypoint = true;
+                        navGoal = wp;
+                    }
+                }
+
+                // Join/update salvo once heading for target inside scan range (28 km allows terrain masking before 22 km split)
+                if (!hasCustomWaypoint && dist <= 28000f)
+                {
+                    if (salvo == null)
+                        salvo = SeaWraithSalvoCoordinator.Join(this, targetKey, SeaWraithSalvoCoordinator.HqKeyOf(missile.NetworkHQ), lastKnownPos);
+                    SeaWraithSalvoCoordinator.UpdateSalvo(salvo, lastKnownPos, !isGroundTarget, now);
+                }
+
+                float spd = Mathf.Max(missile.speed, 180f);
+                float dt = Time.fixedDeltaTime;
                 float tGo = Mathf.Min(dist / spd, 15f);
-                GlobalPosition lead = lastKnownPos + lastKnownVel * tGo;
+                GlobalPosition lead = hasCustomWaypoint ? navGoal : (lastKnownPos + lastKnownVel * tGo);
                 Vector3 toLead = lead - mPos;
                 Vector3 horiz = new Vector3(toLead.x, 0f, toLead.z);
                 float hDist = Mathf.Max(horiz.magnitude, 1f);
                 Vector3 fwd = horiz / hDist;
                 Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
-                float groundY = Mathf.Max(lead.y, mPos.y - missile.radarAlt);
 
-                // DUAL-ROLE GROUND ATTACK: terrain-following S-weave -> terminal pop-up climb (2.4..1.05 km) -> steep top-attack dive!
+                // Compute TOT throttle & path stretch when part of a coordinated salvo
+                float throttle = SeaWraithRules.MaxCruiseThrottle;
+                float flankStretch = 1.0f;
+                float straightStretchLat = 0f;
+                if (!hasCustomWaypoint && salvo != null && salvo.Members.Count > 1 && dist <= SeaWraithRules.CoordRange)
+                {
+                    RefreshPathEstimate(lastKnownPos);
+                    SeaWraithRules.ComputeTotControl(
+                        estRemainingPath,
+                        spd,
+                        hDist,
+                        salvo.TargetTtg,
+                        salvo.Members.Count,
+                        out throttle,
+                        out flankStretch,
+                        out straightStretchLat);
+                }
+                missile.SetThrottle(throttle);
+
+                // =================================================================
+                // DUAL-ROLE GROUND ATTACK (multi-point terrain hugging + terrain/speed-aware top-attack dive)
+                // =================================================================
+                Vector3 mVel = missile.rb.velocity;
+                float vCloseH = Mathf.Max(
+                    Vector3.Dot(new Vector3(mVel.x - lastKnownVel.x, 0f, mVel.z - lastKnownVel.z), fwd),
+                    spd * 0.45f);
+
                 if (isGroundTarget)
                 {
-                    if (committedDive || hDist <= 1050f)
+                    float groundTargetY = lead.y;
+                    float lookG = Mathf.Min(hDist, Mathf.Max(spd * 1.6f, 900f));
+                    float popStartRange = SeaWraithRules.GroundPopUpStartRange;
+
+                    if (!hasCustomWaypoint && (committedDive || hDist <= 8500f))
                     {
-                        committedDive = true;
-                        GlobalPosition strikeAim = new GlobalPosition(lead.x, lead.y + 1.0f, lead.z);
-                        missile.SetAimpoint(strikeAim, lastKnownVel);
-                        return true;
+                        SampleTerminalTerrain(missile.transform.position, fwd, hDist, out float termCurGY, out _, out int termCnt);
+                        if (SeaWraithRules.ComputePopUpDive(
+                            ref committedDive,
+                            mPos.y,
+                            mVel.y,
+                            spd,
+                            vCloseH,
+                            hDist,
+                            groundTargetY,
+                            termCurGY,
+                            lookG,
+                            terrainSamples,
+                            termCnt,
+                            true,
+                            0,
+                            out float popAimY,
+                            out float popThrottle,
+                            out popStartRange))
+                        {
+                            missile.SetThrottle(popThrottle);
+                            GlobalPosition strikeAim = committedDive
+                                ? new GlobalPosition(lead.x, popAimY, lead.z)
+                                : new GlobalPosition(mPos.x + fwd.x * lookG, popAimY, mPos.z + fwd.z * lookG);
+                            missile.SetAimpoint(strikeAim, lastKnownVel);
+                            return true;
+                        }
                     }
 
-                    // 2.4 km -> 1.05 km: crisp pop-up climb to ~280 m above target for steep top-attack dive geometry
-                    if (hDist <= 2400f)
+                    // En-route / evasive S-weave with unique non-colliding phase & multi-point ridge lookahead
+                    float latG = 0f;
+                    if (!hasCustomWaypoint && hDist <= 9500f && hDist > popStartRange)
                     {
-                        float popupAlt = groundY + 280f;
-                        float altErr = popupAlt - mPos.y;
-                        float pitchRad = Mathf.Clamp(Mathf.Deg2Rad * 16f + altErr / 950f, Mathf.Deg2Rad * 4f, Mathf.Deg2Rad * 30f);
-                        Vector3 aimDir = (fwd * Mathf.Cos(pitchRad) + Vector3.up * Mathf.Sin(pitchRad)).normalized;
-                        missile.SetAimpoint(mPos + aimDir * 2500f, lastKnownVel);
-                        return true;
+                        float envInG = SeaWraithRules.SmoothStep(9500f, 7000f, hDist);
+                        float envOutG = SeaWraithRules.SmoothStep(popStartRange, popStartRange + 1300f, hDist);
+                        latG = Mathf.Sin(now * groundWeaveOmega + groundWeavePhase) * 340f * envInG * envOutG;
                     }
-
-                    // 9.5 km -> 2.4 km: terrain-hugging evasive S-weave safely clear of hills
-                    float envInG = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(9500f, 7000f, dist));
-                    float envOutG = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(2400f, 3800f, hDist));
-                    float weaveG = envInG * envOutG;
-                    float lookG = Mathf.Min(hDist, Mathf.Max(spd * 1.6f, 1000f));
-                    float latG = Mathf.Sin(missile.timeSinceSpawn * 1.45f + phaseOffset) * 360f * weaveG;
-                    float targetYG = groundY + 26f + (0.5f + 0.5f * Mathf.Cos(missile.timeSinceSpawn * 0.85f + phaseOffset)) * 10f * weaveG;
                     Vector3 aimFlatG = fwd * lookG + right * latG;
-                    missile.SetAimpoint(new GlobalPosition(mPos.x + aimFlatG.x, targetYG, mPos.z + aimFlatG.z), lastKnownVel);
+                    Vector3 dirG = aimFlatG.sqrMagnitude > 1f ? aimFlatG.normalized : fwd;
+                    SampleForwardTerrain(missile.transform.position, dirG, spd, hDist, out float curGY, out bool curLandG, out int cntG);
+                    float aimYG = SeaWraithRules.ComputeSkimAimY(
+                        ref altState, mPos.y, mVel.y, spd, 0f, curGY, curLandG,
+                        SeaWraithRules.SeaGroundApproachAlt, lookG, terrainSamples, cntG, dt);
+                    missile.SetAimpoint(new GlobalPosition(mPos.x + aimFlatG.x, aimYG, mPos.z + aimFlatG.z), lastKnownVel);
                     return true;
                 }
 
-                // ANTI-SHIP MODE: inside 9.5 km carve wide, smooth sweeping high-speed S-arcs (~4.0 s cycle, ±480 m sweep)
-                // easing smoothly into a dead-straight waterline strike over the final 950 m!
-                float envIn = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(9500f, 7000f, dist));
-                float envOut = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(950f, 2600f, dist));
-                float weaveEnv = envIn * envOut;
+                // =================================================================
+                // ANTI-SHIP COORDINATED ATTACK (5 m -> 3.5 m skim + 4 salvo roles)
+                // =================================================================
+                float lookAhead = Mathf.Min(hDist, Mathf.Max(spd * 1.7f, 950f));
+                var activeRole = (!hasCustomWaypoint && hasRole && dist <= SeaWraithRules.CoordEntryRange)
+                    ? role
+                    : SeaWraithRules.Role.LowStraight;
 
-                float omega = 1.55f;
-                float lookAheadDist = Mathf.Min(hDist, Mathf.Max(spd * 1.8f, 1100f));
-                float phase = missile.timeSinceSpawn * omega + phaseOffset;
-                float latOffset = Mathf.Sin(phase) * 480f * weaveEnv;
-                float vertUndulate = (0.5f + 0.5f * Mathf.Cos(missile.timeSinceSpawn * 0.85f + phaseOffset)) * 12f * weaveEnv;
+                // 1. POP-UP & DIVE role: stay ultra-low (5 m) until ~3.6 km, climb smoothly to ~235 m with predictive crest braking, then PN dive onto ship deck
+                if (activeRole == SeaWraithRules.Role.PopUpDive && !hasCustomWaypoint && (committedDive || hDist <= 5500f))
+                {
+                    float shipDeckY = targetPart != null ? Mathf.Clamp(targetPart.position.y - Datum.LocalSeaY, 3f, 22f) : Mathf.Max(lead.y, 4f);
+                    SampleTerminalTerrain(missile.transform.position, fwd, hDist, out float termCurGY, out _, out int termCnt);
+                    if (SeaWraithRules.ComputePopUpDive(
+                        ref committedDive,
+                        mPos.y,
+                        mVel.y,
+                        spd,
+                        vCloseH,
+                        hDist,
+                        shipDeckY,
+                        termCurGY,
+                        lookAhead,
+                        terrainSamples,
+                        termCnt,
+                        false,
+                        lane,
+                        out float popAimY,
+                        out float popThrottle,
+                        out _))
+                    {
+                        missile.SetThrottle(popThrottle);
+                        float popLaneLat = lane == 0 ? 0f : ((lane & 1) == 1 ? 120f : -120f) * SeaWraithRules.SmoothStep(1100f, 3400f, hDist);
+                        GlobalPosition popAim = committedDive
+                            ? new GlobalPosition(lead.x, popAimY, lead.z)
+                            : new GlobalPosition(mPos.x + fwd.x * lookAhead + right.x * popLaneLat, popAimY, mPos.z + fwd.z * lookAhead + right.z * popLaneLat);
+                        missile.SetAimpoint(popAim, lastKnownVel);
+                        return true;
+                    }
+                }
 
-                float targetY = dist > 950f
-                    ? Mathf.Max(lead.y + 5.5f, 7.5f) + vertUndulate
-                    : Mathf.Max(lead.y + 2.5f, 4.0f);
+                // 2. Horizontal track selection by role
+                Vector3 aimDirHoriz = fwd;
+                Vector3 aimFlat = fwd * lookAhead;
+                int prefSide = salvo != null ? salvo.PreferredSide : -1;
 
-                Vector3 aimFlat = fwd * lookAheadDist + right * latOffset;
-                GlobalPosition finalAim = new GlobalPosition(mPos.x + aimFlat.x, targetY, mPos.z + aimFlat.z);
+                if (!hasCustomWaypoint && (activeRole == SeaWraithRules.Role.FlankLeft || activeRole == SeaWraithRules.Role.FlankRight) && dist <= SeaWraithRules.CoordEntryRange)
+                {
+                    int side = activeRole == SeaWraithRules.Role.FlankLeft ? -1 : +1;
+                    // Smoothly adjust flank apex for TOT synchronization while still before turn-in
+                    if (!hasFlankPlan || (!flankPlan.PassedApex && hDist > 4500f && Math.Abs(flankStretch - lastFlankStretch) > 0.04f))
+                    {
+                        lastFlankStretch = Mathf.Lerp(lastFlankStretch, flankStretch, 0.25f);
+                        float sideBonus = side < 0 ? (salvo != null ? salvo.LeftMaskScore : 0f) : (salvo != null ? salvo.RightMaskScore : 0f);
+                        var salvoAxis = (salvo != null && salvo.AxisInitialized)
+                            ? salvo.Axis
+                            : new SeaWraithRules.Vec2(fwd.x, fwd.z);
+                        var updated = SeaWraithRules.ComputeFlankPlan(
+                            new SeaWraithRules.Vec2(lead.x, lead.z),
+                            salvoAxis,
+                            hasFlankPlan ? flankPlan.EntryDist : hDist,
+                            side,
+                            lane,
+                            lastFlankStretch,
+                            sideBonus);
+                        updated.PassedApex = hasFlankPlan && flankPlan.PassedApex;
+                        flankPlan = updated;
+                        hasFlankPlan = true;
+                    }
+
+                    var hGoal = SeaWraithRules.ComputeFlankHorizTarget(
+                        new SeaWraithRules.Vec2(mPos.x, mPos.z),
+                        new SeaWraithRules.Vec2(lead.x, lead.z),
+                        ref flankPlan,
+                        spd,
+                        lookAhead);
+                    Vector3 toH = new Vector3(hGoal.X - mPos.x, 0f, hGoal.Z - mPos.z);
+                    float toHMag = toH.magnitude;
+                    if (toHMag > 1f)
+                    {
+                        aimDirHoriz = toH / toHMag;
+                        aimFlat = aimDirHoriz * Mathf.Min(Mathf.Max(toHMag, 450f), Mathf.Max(lookAhead, 950f));
+                    }
+                }
+                else if (!hasCustomWaypoint && activeRole == SeaWraithRules.Role.LateJink && dist <= SeaWraithRules.CoordEntryRange)
+                {
+                    float lat = SeaWraithRules.StepLateJink(ref jinkState, serial, lane, targetKey, hDist, dt);
+                    aimFlat = fwd * lookAhead + right * lat;
+                    aimDirHoriz = aimFlat.sqrMagnitude > 1f ? aimFlat.normalized : fwd;
+                }
+                else if (!hasCustomWaypoint)
+                {
+                    // LowStraight (or PopUpDive prior to pop-up): slight lane spread + gentle midcourse TOT bow if very early
+                    float laneOff = SeaWraithRules.StraightLaneOffset(lane, prefSide) * SeaWraithRules.SmoothStep(450f, 2200f, hDist);
+                    float bowSide = ((serial & 1) == 0 ? 1f : -1f) * straightStretchLat;
+                    aimFlat = fwd * lookAhead + right * (laneOff + bowSide);
+                    aimDirHoriz = aimFlat.sqrMagnitude > 1f ? aimFlat.normalized : fwd;
+                }
+
+                // 3. Final hull impact run (< 450 m): steer horizontally onto ship hull while keeping damped sea-skim & wave-clip guard active!
+                float seaWantAlt = SeaWraithRules.DesiredSeaSkimAlt(activeRole, hDist, false);
+                if (!hasCustomWaypoint && hDist <= 450f)
+                {
+                    aimFlat = new Vector3(lead.x - mPos.x, 0f, lead.z - mPos.z);
+                    aimDirHoriz = aimFlat.sqrMagnitude > 1f ? aimFlat.normalized : fwd;
+                    float partY = targetPart != null ? (targetPart.position.y - Datum.LocalSeaY) : (lead.y + 3.5f);
+                    seaWantAlt = Mathf.Clamp(partY, 3.5f, 10.0f);
+                }
+
+                // 4. Ultra-low sea-skimming (5.0 m cruise -> 3.5-4.0 m final) + multi-point land lookahead
+                SampleForwardTerrain(missile.transform.position, aimDirHoriz, spd, hDist, out float curGroundY, out bool curOverLand, out int sampleCount);
+                float aimY = SeaWraithRules.ComputeSkimAimY(
+                    ref altState,
+                    mPos.y,
+                    missile.rb.velocity.y,
+                    spd,
+                    0f,
+                    curGroundY,
+                    curOverLand,
+                    seaWantAlt,
+                    Mathf.Max(aimFlat.magnitude, 250f),
+                    terrainSamples,
+                    sampleCount,
+                    dt);
+
+                GlobalPosition finalAim = new GlobalPosition(mPos.x + aimFlat.x, aimY, mPos.z + aimFlat.z);
                 missile.SetAimpoint(finalAim, lastKnownVel);
                 return true;
             }

@@ -564,8 +564,8 @@ namespace NukeOps.NX
                     hdB.color = warning;
                     if (hdTxt != null)
                     {
-                        string label = hKey == (int)TalosHadesStatus.Masked ? "MASKED" :
-                            hKey == (int)TalosHadesStatus.LowCap ? "LOW CAP" : "SAT";
+                        string label = hKey == (int)TalosHadesStatus.Masked ? "ROLL" :
+                            hKey == (int)TalosHadesStatus.LowCap ? "CHARGE" : "LATE";
                         HuntsmenTextFit.Apply(hdTxt, "cp.hades", label);
                         hdTxt.color = warning;
                     }

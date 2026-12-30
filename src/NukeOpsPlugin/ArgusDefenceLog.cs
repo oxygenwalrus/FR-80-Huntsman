@@ -14,6 +14,7 @@ namespace NukeOps.NX
         {
             string call = state.Move == DefenceMove.Run ? "Run/" + state.RunAnswer : state.Move.ToString();
             if (state.Move == DefenceMove.Run && RunPartial) call += "/partial";
+            if (state.Shared != null) call = "Shared/" + joint.Kind + "/" + JointRules.Bits(joint.First) + " of " + jointCount;
             float now = Time.time;
             if (!ReferenceEquals(missile, logged))
             {
@@ -27,7 +28,7 @@ namespace NukeOps.NX
             lastCall = call;
             nextLog = now + 1f;
             Plugin.Log.LogInfo($"ARGUS defence: {missile.GetSeekerType()} #{missile.GetInstanceID()} call {call}, impact {state.ThreatSeconds:0} s, "
-                + (state.Move == DefenceMove.Run ? $"heading {state.MoveHeading:000} clearance {RunClearance:0}m beats {runGroup.Escaped}/{runGroup.Count}, " : "")
+                + (state.Shared != null ? $"heading {state.MoveHeading:000}{state.Shared}, " : state.Move == DefenceMove.Run ? $"heading {state.MoveHeading:000} clearance {RunClearance:0}m beats {runGroup.Escaped}/{runGroup.Count}, " : "")
                 + $"says {state.MoveSeconds:0} s wait {state.RunWait:0} s, missile {missile.speed:0} m/s, {Vector3.Distance(missile.transform.position, aircraft.transform.position):0} m");
         }
 

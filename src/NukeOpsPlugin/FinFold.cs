@@ -95,7 +95,7 @@ namespace NukeOps.NX
         float Target()
         {
             float mach = 0f;
-            try { mach = aircraft.speed / Mathf.Max(1f, LevelInfo.GetSpeedOfSound(aircraft.GlobalPosition().y)); } catch (Exception) { }
+            try { mach = aircraft.speed / Mathf.Max(1f, LevelInfo.GetSpeedOfSound(aircraft.GlobalPosition().y)); } catch (Exception e) { Quiet.Note("Fin fold: speed of sound", e); }
             return (1f - Mathf.InverseLerp(foldMach, foldedMach, mach)) * deployDeg;   // standing below foldMach, flat above foldedMach
         }
 

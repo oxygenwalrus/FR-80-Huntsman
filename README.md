@@ -3,7 +3,7 @@
 A single-seat sixth-generation stealth fighter for **Nuclear Option**, added through the Blueprinter modding framework.
 By **Nomad**.
 
-**Version 0.5.35** (flight-test build), built for Nuclear Option 0.35 with the update of 21 December 2026. This is a pre-release. What's new: `RELEASE-NOTES-0.5.35.md`.
+**Version 0.5.42** (flight-test build), built for Nuclear Option 0.35 with the update of 21 December 2026. This is a pre-release. What's new: `RELEASE-NOTES-0.5.42.md`.
 
 ## What it adds
 
@@ -13,6 +13,7 @@ By **Nomad**.
 - No vertical tails: yaw comes from the split flaps. A second download keeps the earlier folding tail fins (see Install).
 - A tail hook with its cover door, landing gear, and bay doors that wait for the gear. The main bay doors fold in two leaves.
 - A belly laser turret (Hades) that also defends against incoming missiles.
+- Its own exterior engine, afterburner and flyby sound, and a "Graphics load" setting for weaker PCs.
 - Side-looking radars, a TAC map, the D19 see-through visor and the ARGUS / TALOS combat and missile-defence assistant.
 - DIRCM turrets against heat seekers and the ECHO towed radar decoy.
 - Spawns on land bases and, if their mods are installed, on the Aryx Supercarrier, the Aryx Helion-class carrier and p2082's Aethel Class carrier.
@@ -46,8 +47,8 @@ Two versions of the aircraft, same features:
 
 | Download | Aircraft |
 |---|---|
-| `NukeOps_Huntsmen.zip` (0.5.35) | the standard Huntsman, without vertical tails |
-| `NukeOps_Huntsmen_with_fins.zip` (0.5.34) | with the folding tail fins; by hand only |
+| `NukeOps_Huntsmen.zip` (0.5.42) | the standard Huntsman, without vertical tails |
+| `NukeOps_Huntsmen_with_fins.zip` (0.5.43) | with the folding tail fins; by hand only |
 
 Install one or the other, never both. In multiplayer everyone should use the same one.
 
@@ -66,7 +67,7 @@ start. Section **Hades Missiles Defence**:
 
 | Setting | Default | What it does |
 |---|---|---|
-| Automatic missile defence | **off** | The belly laser engages missiles fired at this aircraft (missiles only, no other targets). In multiplayer it stays off unless the host allows it (below). Manual use of the laser is unchanged. |
+| Automatic belly laser | on | The belly laser engages missiles fired at this aircraft (missiles only, no other targets). In multiplayer it stays off unless the host allows it (below). Manual use of the laser is unchanged. |
 | Long-range pulse laser | off | The pulse laser kills aircraft from up to 5 km and damages them up to 12 km. Off: it kills inside 2 km, and the damage falls off to nothing at 8 km. Online only the host's choice counts. |
 
 Section **M92 Kestrel**:
@@ -79,6 +80,7 @@ Section **Quick switches**:
 
 | Setting | Default | What it does |
 |---|---|---|
+| Automatic defences | All | One switch over the belly laser, towed decoy, flares and jammer, and the DIRCM turrets: All, Off, or Custom. Online only if the host allows it. |
 | I like Nuclear Option | off | Flies the Huntsman as close to a stock aircraft as possible: none of our assistants, automation or visor. |
 
 Section **Multiplayer (host)**, used only when you host:
@@ -131,10 +133,10 @@ The aircraft bundle is not in `src/`: it is the `NukeOps_Huntsmen.nobp` resource
 that file extracted:
 
 ```
-dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.5.35 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false -p:IncludeSourceRevisionInInformationalVersion=false "-p:PathMap=<full path to src\NukeOpsPlugin>=src" "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER%3BNXF_HUNTSMEN_WEAPONS%3BNXF_ARGUS%3BNXF_ECHO"
+dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.5.42 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false -p:IncludeSourceRevisionInInformationalVersion=false "-p:PathMap=<full path to src\NukeOpsPlugin>=src" "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER%3BNXF_HUNTSMEN_WEAPONS%3BNXF_ARGUS%3BNXF_ECHO"
 ```
 
-With the bundle from the 0.5.35 DLL this gives the released file, byte for byte. The version with fins is the same code with its own bundle and `-p:NxVersion=0.5.34`.
+Use the bundle from the 0.5.42 DLL. The version with fins is the same code with its own bundle and `-p:NxVersion=0.5.43`.
 
 
 ## AI assistance

@@ -55,7 +55,7 @@ namespace NukeOps.NX
         string shownFor, shown;
 
         // The full banner when it fits the strip at 10 px, else its short head ("ENG L FAILED - RTB" without the course,
-        // "EMITTER ISOLATED" without bearing and weapon). Measured once per new banner.
+        // "RADAR HIGHLIGHTED" without bearing and weapon). Measured once per new banner.
         string Fit(string alert, string head)
         {
             if (ReferenceEquals(alert, shownFor)) return shown;

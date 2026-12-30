@@ -106,7 +106,7 @@ namespace NukeOps.NX
             {
                 case Turn.Ok: return "TURN OK";
                 case Turn.Tight: return "TURN TIGHT";
-                case Turn.No: return "CAN'T TURN";
+                case Turn.No: return "NO SOLUTION";
                 default: return null;
             }
         }

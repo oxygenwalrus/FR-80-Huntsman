@@ -37,9 +37,12 @@ namespace NukeOps.NX
         static readonly int MainTex = Shader.PropertyToID("_MainTex"), RimParams = Shader.PropertyToID("_RimParams"),
             GlowId = Shader.PropertyToID("_GlowIntensity"), CoreId = Shader.PropertyToID("_CoreIntensity"),
             OcclusionId = Shader.PropertyToID("_CoreOcclusion"), OutlineWidth = Shader.PropertyToID("_OutlineWidth"),
-            OutlineSoftness = Shader.PropertyToID("_OutlineSoftness"), OutlineColor = Shader.PropertyToID("_OutlineColor");
+            OutlineSoftness = Shader.PropertyToID("_OutlineSoftness"), OutlineColor = Shader.PropertyToID("_OutlineColor"), FaceDilate = Shader.PropertyToID("_FaceDilate");
+        static readonly Dictionary<Material, float> faces = new Dictionary<Material, float>();
         static readonly Dictionary<int, Material> textClones = new Dictionary<int, Material>();
         static readonly List<Shadow> strokes = new List<Shadow>();
+        static readonly Dictionary<Material, Material> sources = new Dictionary<Material, Material>();      // clone -> the game's own
+        static Shader plain;
 
         sealed class RimData { public Material material; public MaterialPropertyBlock block; }
 
@@ -119,8 +122,8 @@ namespace NukeOps.NX
                 var hud = root.HUDRenderTexture;
                 var res = frameContext.Get<UniversalResourceData>();
                 block.SetTexture(MainTex, hud);
-                float px = Mathf.Max(1.2f, 2.4f * hud.height / 1080f);
-                block.SetVector(RimParams, new Vector4(1f / hud.width, 1f / hud.height, px, Mathf.Clamp01(rim.Value) * .85f));
+                float px = Mathf.Max(1.8f, 3.6f * hud.height / 1080f);
+                block.SetVector(RimParams, new Vector4(1f / hud.width, 1f / hud.height, px, Mathf.Min(.9f, Mathf.Clamp01(rim.Value) * 1.15f)));
                 using (var builder = renderGraph.AddRasterRenderPass<RimData>("FR80 HMD contrast rim", out var data))
                 {
                     data.material = rimMat;
@@ -179,6 +182,7 @@ namespace NukeOps.NX
             {
                 clone = new Material(source) { name = source.name + " (Huntsman HMD)", hideFlags = HideFlags.HideAndDontSave };
                 textClones[key] = clone;
+                sources[clone] = source;
                 Style(clone);
             }
             return clone;
@@ -198,10 +202,21 @@ namespace NukeOps.NX
 
         static void Style(Material m)
         {
+            if (!sources.TryGetValue(m, out var from) || from == null) return;
+            m.shader = from.shader; m.CopyPropertiesFromMaterial(from);
             float r = RimOn;
-            m.SetFloat(OutlineWidth, r > 0f ? .16f + .1f * r : 0f);
-            if (m.HasProperty(OutlineSoftness)) m.SetFloat(OutlineSoftness, r > 0f ? .35f : 0f);
-            m.SetColor(OutlineColor, new Color(0f, 0f, 0f, .75f * r));
+            if (r <= 0f) return;
+            if (plain == null) plain = Shader.Find("TextMeshPro/Distance Field");
+            if (plain == null) { Plugin.Log.LogWarning("Huntsman HMD words stay as the game draws them: no plain text shader"); return; }
+            m.shader = plain;                                 // the game's additive words vanish on white cloud, and so does any dark edge they are given
+            m.SetFloat(FaceDilate, .32f);
+            m.SetFloat(OutlineWidth, .22f);
+            if (m.HasProperty(OutlineSoftness)) m.SetFloat(OutlineSoftness, .1f);
+            m.SetColor(OutlineColor, new Color(0f, 0f, 0f, .95f));
+            m.EnableKeyword("UNDERLAY_ON");
+            m.SetColor("_UnderlayColor", new Color(0f, 0f, 0f, .85f));
+            m.SetFloat("_UnderlayOffsetX", 0f); m.SetFloat("_UnderlayOffsetY", 0f);
+            m.SetFloat("_UnderlayDilate", .9f); m.SetFloat("_UnderlaySoftness", .4f);
         }
 
         static void Style(Shadow edge)

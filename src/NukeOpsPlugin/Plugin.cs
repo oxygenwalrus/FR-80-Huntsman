@@ -41,7 +41,7 @@ namespace NukeOps.NX
         internal static ConfigEntry<bool> StartupChecks;        // Huntsman cockpit startup checks (HuntsmenStartup.cs): BepInEx setting, default on, read when the cockpit screens are made
 #endif
 #if NXF_HADES
-        internal static ConfigEntry<bool> HadesAuto;    // Hades Missiles Defence automatic mode (HadesDefence.cs): BepInEx setting, default off, read live; bound only in a DLL built with NXF_HADES
+        internal static ConfigEntry<bool> HadesAuto;    // Hades Missiles Defence automatic mode (HadesDefence.cs): BepInEx setting, default on, read live; bound only in a DLL built with NXF_HADES
 #else
         internal static ConfigEntry<bool> HadesAuto => null;     // this aircraft's DLL has no Hades: never bound (HadesDefence.On then reads "on", and nothing applies it)
 #endif
@@ -91,14 +91,20 @@ namespace NukeOps.NX
             if (NxOwn.Key == "huntsmen")
             {
                 Guard("Archangel IR migration", () => Systems056.InstallIR(harmony));
-                Guard("Flight telemetry", () => Systems056.InstallDiagnostics(harmony));
+                Guard("Flight recorder", () =>
+                {
+                    // Ten lines a second, about 15 MB an hour: for testing, not for every player.
+                    if (Config.Bind("Testing", "Flight recorder", false,
+                        "Writes the flight controls and every missile of yours to the BepInEx log, ten times a second. For test flights. Applies from the next start of the game.").Value)
+                        Systems056.InstallDiagnostics(harmony);
+                });
             }
 #if NXF_ECHO
             if (NxOwn.Key == "huntsmen") Guard("ECHO", () => {
                 var tow = Config.Bind(EchoDecoy.Section,EchoDecoy.Key,true,EchoDecoy.Description);
                 EchoDecoy.ManualKey=Config.Bind(EchoDecoy.Section,"Deploy towed decoy",UnityEngine.KeyCode.Insert,
                     "Deploy ECHO. Hold Shift and press this key to cut the tow. Works with automatic deployment off. None disables the key.");
-                EchoDecoy.Setting = Modes.Shared(tow, "echo");
+                EchoDecoy.Setting = Modes.Automation(tow, "echo");
                 EchoDecoy.SetEnabled(tow.Value);
                 tow.SettingChanged += (_, e) => EchoDecoy.SetEnabled(tow.Value);
                 Modes.Changed += () => EchoDecoy.SetEnabled(tow.Value);
@@ -113,6 +119,8 @@ namespace NukeOps.NX
 #endif
             Guard("LEVCON schedule", () => LevconSchedulePatch.Apply(harmony));
             Guard("Slat schedule", () => SlatSchedulePatch.Apply(harmony));
+            if (NxOwn.Key == "huntsmen") Guard("Graphics", () => HuntsmanGraphics.Apply(harmony, Config));     // what is drawn, by what can be seen (HuntsmanGraphics.cs)
+            if (NxOwn.Key == "huntsmen") Guard("Exhaust mix", () => HuntsmanExhaust.Configure(Config));
             Guard("Exhaust plume", () => ExhaustPlumePatch.Apply(harmony));            // NX afterburner flame length follows the afterburner amount (ExhaustPlume.cs)
 #if NXF_ARGUS
             Guard("Startup checks setting", () => StartupChecks = Config.Bind(HuntsmenRadarMap.Section, "Startup checks", true,
@@ -155,8 +163,8 @@ namespace NukeOps.NX
 #if NXF_HADES
             Guard("Hades setting", () =>
             {
-                HadesAuto = Config.Bind(HadesDefence.Section, HadesDefence.Key, false, HadesDefence.Description);
-                Modes.Shared(HadesAuto, "hades");
+                HadesAuto = Config.Bind(HadesDefence.Section, HadesDefence.Key, true, HadesDefence.Description);
+                Modes.Automation(HadesAuto, "hades");
                 Modes.Changed += HadesDefence.OnSettingChanged;
                 HadesAuto.SettingChanged += (s, e) => HadesDefence.OnSettingChanged();
             });
@@ -167,6 +175,7 @@ namespace NukeOps.NX
             Guard("Loading pictures", () => LoadingPictures.Apply(harmony));
             Guard("Salvo locks", () => SalvoLocks.Apply(harmony));             // a salvo keeps its own copy of the pilot's locks, every launch logged (SalvoLocks.cs)
             Guard("Huntsmen weapons", () => HuntsmenWeapons.Apply(harmony));   // Huntsman bespoke weapons (Longspear dual-mode Mach-6, Hive+12 Darts dispenser, Dart fin swap, Shrike II 2-stage separation); built only with NXF_HUNTSMEN_WEAPONS
+            Guard("Helios watch", () => gameObject.AddComponent<HeliosWatch>());
             Guard("Dart II setting", () => global::Kestrel.Bind(Config));
             Guard("M92 Kestrel pod", () => { global::Kestrel.Logger = Logger; gameObject.AddComponent<global::Kestrel>(); });   // adds itself to the whole bay once the game's weapon list is up
 #endif
@@ -181,6 +190,7 @@ namespace NukeOps.NX
 #endif
             if (NxOwn.Key == "huntsmen") Guard("Names", () => Names.Apply(harmony));
             if (NxOwn.Key == "huntsmen") Guard("DIRCM for joined players", HostDefence.Start);
+            if (NxOwn.Key == "huntsmen") Guard("AI missile pairs", () => AiSalvo.Apply(harmony));
             if (NxOwn.Key == "huntsmen") Guard("Workshop tag", WorkshopTags.Start);
             Guard("Config menu groups", () => MenuLayout.Apply(Config));
         }
