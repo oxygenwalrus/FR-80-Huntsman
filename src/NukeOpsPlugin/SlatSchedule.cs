@@ -33,7 +33,7 @@ namespace NukeOps.NX
         struct SlatEntry
         {
             public Transform hinge;
-            public Transform part;
+            public AeroPart aero;
             public Quaternion rest;
         }
 
@@ -82,7 +82,7 @@ namespace NukeOps.NX
                         ln.rotation = aircraft.transform.rotation;
                         LiftNormalField.SetValue(ap, ln);
                     }
-                    slatList.Add(new SlatEntry { hinge = hinge, part = part, rest = hinge.localRotation });
+                    slatList.Add(new SlatEntry { hinge = hinge, aero = ap, rest = hinge.localRotation });
                 }
             }
             if (slatList.Count == 0) return;
@@ -212,17 +212,18 @@ namespace NukeOps.NX
             frac = Mathf.MoveTowards(frac, target, RatePerSec * rate * Time.fixedDeltaTime);
 
             float slatAngle = frac * MaxSlatDeg;
+            // not IsChildOf(transform): full physics moves every part out from under the aircraft, so only a broken-off part is skipped
             for (int i = 0; i < slats.Length; i++)
             {
                 ref var e = ref slats[i];
-                if (e.hinge == null || e.part == null || !e.part.IsChildOf(transform)) continue;
+                if (e.hinge == null || (e.aero != null && e.aero.IsDetached())) continue;
                 e.hinge.localRotation = e.rest * Quaternion.Euler(slatAngle, 0f, 0f);
             }
 
             for (int i = 0; i < liftParts.Length; i++)
             {
                 ref var lp = ref liftParts[i];
-                if (lp.part == null || lp.tr == null || !lp.tr.IsChildOf(transform)) continue;
+                if (lp.part == null || lp.tr == null || lp.part.IsDetached()) continue;
                 lp.part.SetWingArea(lp.baseArea + lp.addArea * frac);
                 if (lp.tiltTr != null)
                     lp.tiltTr.localRotation = lp.tiltRest * Quaternion.Euler(lp.tiltDeg * frac, 0f, 0f);
@@ -234,7 +235,7 @@ namespace NukeOps.NX
     {
         internal static void Apply(Harmony harmony)
         {
-            var aircraft = AccessTools.TypeByName("Aircraft");
+            var aircraft = global::NukeOps.NX.GameTypes.Named("Aircraft");
             var awake = aircraft != null ? AccessTools.Method(aircraft, "Awake") : null;
             if (awake == null) { Plugin.Log.LogError("Slat schedule: Aircraft.Awake not found; slats stay fixed"); return; }
             harmony.Patch(awake, postfix: new HarmonyMethod(typeof(SlatSchedulePatch), nameof(AfterAwake)));

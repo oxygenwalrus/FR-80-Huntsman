@@ -123,7 +123,7 @@ namespace NukeOps.NX
     {
         internal static void Apply(Harmony harmony)
         {
-            var aircraft = AccessTools.TypeByName("Aircraft");
+            var aircraft = global::NukeOps.NX.GameTypes.Named("Aircraft");
             var awake = aircraft != null ? AccessTools.Method(aircraft, "Awake") : null;
             if (awake == null) { Plugin.Log.LogError("Fin fold: Aircraft.Awake not found; fins stay folded"); return; }
             harmony.Patch(awake, postfix: new HarmonyMethod(typeof(FinFoldPatch), nameof(AfterAwake)));

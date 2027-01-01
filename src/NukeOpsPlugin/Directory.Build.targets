@@ -12,6 +12,7 @@
   <ItemGroup Condition="$(NxFeatures.Contains('NXF_ARGUS'))">
     <Reference Include="UnityEngine.AssetBundleModule"><HintPath>$(GameManaged)/UnityEngine.AssetBundleModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Rewired_Core"><HintPath>$(GameManaged)/Rewired_Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UniTask"><HintPath>$(GameManaged)/UniTask.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Assembly-CSharp-firstpass"><HintPath>$(GameManaged)/Assembly-CSharp-firstpass.dll</HintPath><Private>false</Private></Reference>
     <EmbeddedResource Include="DasAssets/huntsmen.das" LogicalName="Huntsmen.DAS.shaders" />
     <EmbeddedResource Include="DasAssets/NOTICE.txt" LogicalName="Huntsmen.DAS.NOTICE.txt" />

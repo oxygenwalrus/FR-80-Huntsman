@@ -64,6 +64,16 @@ namespace NukeOps.NX
             return null;
         }
 
+        // The encyclopedia shows the missile's definition text, the loadout screen the weapon's. Each of our definitions was copied from a stock missile
+        // and still had that missile's text (a Maul read "The AGM-68 is ..."): give it the weapon's own.
+        static void EncyclopediaText(WeaponInfo info)
+        {
+            var missile = info.weaponPrefab != null ? info.weaponPrefab.GetComponent<Missile>() : null;
+            var definition = missile != null ? missile.definition : null;
+            if (definition != null && definition.name.StartsWith("HW_", StringComparison.Ordinal) && !string.IsNullOrEmpty(info.description))
+                definition.description = info.description;
+        }
+
         // Only our weapons (their assets are named HW_...). The add-on loads them after us: look until they are there.
         void Update()
         {
@@ -75,6 +85,7 @@ namespace NukeOps.NX
                 foreach (var info in Resources.FindObjectsOfTypeAll<WeaponInfo>())
                 {
                     if (!info.name.StartsWith("HW_", StringComparison.Ordinal)) continue;
+                    EncyclopediaText(info);
                     var name = Designated(info.weaponName);
                     if (name != null) { info.weaponName = name; done++; }
                 }
@@ -82,7 +93,7 @@ namespace NukeOps.NX
                 foreach (var mount in Resources.FindObjectsOfTypeAll<WeaponMount>())
                     if (mount.name.StartsWith("HW_", StringComparison.Ordinal)) mount.mountName = Designated(mount.mountName) ?? mount.mountName;
                 foreach (var unit in Resources.FindObjectsOfTypeAll<UnitDefinition>())
-                    if (unit.name.StartsWith("HW_", StringComparison.Ordinal) && unit.unitName == "Archangel") unit.unitName = Designated(unit.unitName);
+                    if (unit.name.StartsWith("HW_", StringComparison.Ordinal)) unit.unitName = Designated(unit.unitName) ?? unit.unitName;   // the same name as the loadout (Archangel, Helios RV)
                 Plugin.Log.LogInfo($"Weapon designations set on {done} weapons");
                 enabled = false;
             }

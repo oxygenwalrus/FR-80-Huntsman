@@ -106,7 +106,7 @@ namespace NukeOps.NX
                     var engine = def.unitPrefab.GetComponentInChildren<Turbojet>(true);
                     if (!source || !engine || !(bool)AccessTools.Field(typeof(Aircraft),"useDirectionalAudio").GetValue(source) ||
                         !(AccessTools.Field(typeof(Turbojet),"turbineIntakeAudio").GetValue(engine) as AudioSource)) continue;
-                    var nozzles = AccessTools.TypeByName("JetNozzle");
+                    var nozzles = global::NukeOps.NX.GameTypes.Named("JetNozzle");
                     var burners = AccessTools.Field(nozzles, "afterburners");
                     object model = null;
                     foreach (var nozzle in source.GetComponentsInChildren(nozzles,true))

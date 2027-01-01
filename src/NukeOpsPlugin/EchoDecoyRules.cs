@@ -54,6 +54,7 @@ namespace NukeOps.NX
         // The one roll a missile gets: does this seeker fall for the decoy at all? Never rolled again, so a missile that saw
         // through it stays on the jet and one that did not can be taken by the spare as well.
         public const float StockJamTolerance = 0.6f, MaxChance = 0.95f;
+        public const float CutGuardS = 1.5f; // s after a launch in which the countermeasure button does not cut
         public const int MaxHeld = 2;      // missiles one decoy can lead at a time; the next goes for the aircraft
         public static float CaptureChance(string seekerType, bool homeOnJam, float jamTolerance, in EchoParams p)
         {

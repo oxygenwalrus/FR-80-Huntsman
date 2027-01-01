@@ -58,6 +58,9 @@ namespace NukeOps.NX
 #endif
                     )
                     HuntsmenStartup.Attach(own, pilotAircraft);
+#if NXF_ARGUS
+                if (own != null && own.name == "NxHuntsmen" && aircraft is Aircraft helmetOwner && !Modes.Vanilla) HudBoot.Attach(helmetOwner);
+#endif
                 var p = ReadParams(own);
                 if (!TryF(p, "render.supersample", out var ssF)) return;                    // no render parameters: vanilla rendering
                 TryF(p, "render.mipmaps", out var mipF); TryF(p, "render.aniso", out var aniso); TryF(p, "render.mip_bias", out var bias); TryF(p, "render.msaa", out var msaa);
@@ -67,6 +70,7 @@ namespace NukeOps.NX
                 Camera cam = null;
                 foreach (var c in tacScreen.GetComponentsInChildren<Camera>(true)) if (c.targetTexture != null) { cam = c; break; }
                 if (cam == null) { Plugin.Log.LogWarning("Screen crisp: the tac screen has no camera with a target texture; vanilla rendering"); return; }
+                ScreenPace.Attach(tacScreen, cam);
                 var vanilla = cam.targetTexture;
                 var glass = new List<(Renderer, int)>();
                 var seen = new HashSet<Renderer>();

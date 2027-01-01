@@ -42,7 +42,7 @@ namespace NukeOps.NX
 
         internal static void Apply(Harmony harmony)
         {
-            var hook = AccessTools.TypeByName("TailHook");
+            var hook = global::NukeOps.NX.GameTypes.Named("TailHook");
             var fixedUpdate = hook != null ? AccessTools.Method(hook, "FixedUpdate") : null;
             if (fixedUpdate == null) { Plugin.Log.LogWarning("Tail hook ray: TailHook.FixedUpdate not found; the hook's ray stays stock"); return; }
             try

@@ -48,7 +48,7 @@ namespace NukeOps.NX
             var c = aircraft.gameObject.AddComponent<CockpitEmission>();
             c.targets = list.ToArray();
             c.block = new MaterialPropertyBlock();
-            var li = AccessTools.TypeByName("LevelInfo");
+            var li = global::NukeOps.NX.GameTypes.Named("LevelInfo");
             if (li != null)
             {
                 c.levelInfoField = li.GetField("i", BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy);
@@ -94,7 +94,7 @@ namespace NukeOps.NX
     {
         internal static void Apply(Harmony harmony)
         {
-            var aircraft = AccessTools.TypeByName("Aircraft");
+            var aircraft = global::NukeOps.NX.GameTypes.Named("Aircraft");
             var awake = aircraft != null ? AccessTools.Method(aircraft, "Awake") : null;
             if (awake == null) { Plugin.Log.LogError("Cockpit emission: Aircraft.Awake not found; legends stay unlit"); return; }
             harmony.Patch(awake, postfix: new HarmonyMethod(typeof(CockpitEmissionPatch), nameof(AfterAwake)));

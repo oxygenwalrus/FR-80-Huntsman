@@ -435,6 +435,16 @@ namespace NukeOps.NX
             RequestDeploy();
         }
 
+        float launchedAt;
+        // The countermeasure button with TOW selected: launches, or cuts the decoy already out.
+        internal void PressStation()
+        {
+            if (!IsTowed) RequestDeploy();
+            // Not straight after a launch: a press that crosses an automatic one (or a joined player's forwarded one coming back) must not throw the new decoy away.
+            else if (Time.time - launchedAt >= EchoDecoyRules.CutGuardS) PilotRelease();
+        }
+        void PilotRelease() { PilotCut=true; Cut("pilot"); }
+
         void Update()
         {
             if (!triedStation && EchoDecoy.On && Aircraft && (Mine || Served) && Aircraft.countermeasureManager!=null &&
@@ -453,7 +463,7 @@ namespace NukeOps.NX
                 !Aircraft.LocalSim || !GameManager.IsLocalAircraft(Aircraft)) return;
             if(Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
             {
-                if(IsTowed) { PilotCut=true; Cut("pilot"); }
+                if(IsTowed) PilotRelease();
                 return;
             }
             if(Ready) DeployManual();
@@ -600,6 +610,7 @@ namespace NukeOps.NX
                 ?? (useLeft ? anchorL : anchorR);
             Closing=0; LastRedirect=EndUntil=-10; Hit=burstOnDecoy=false;
             State=EchoState.Deploying;
+            launchedAt=Time.time;
             decoyObj=new GameObject("ECHO_Decoy_Active");
             decoyBody=decoyObj.transform;
             var anchor=activeAnchor.position;

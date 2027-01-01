@@ -1131,6 +1131,16 @@ namespace NukeOps.NX
         // 6. SEA WRAITH (HW_ashm) — Ultra-Low Sea-Skimmer, Multi-Point Terrain Following,
         //    Coordinated Multi-Axis Salvo Attacks, TOT Arrival Sync, Kill Adaptation & Warhead Arming
         // =========================================================================
+        static BepInEx.Configuration.ConfigEntry<SeaWraithRules.LandProfile> landProfile;
+
+        internal static void BindSeaWraith(BepInEx.Configuration.ConfigFile config)
+        {
+            landProfile = config.Bind("Huntsmen Sea Wraith", "Land attack profile", SeaWraithRules.LandProfile.Auto,
+                "Applies at launch to land targets only. Auto follows terrain and uses a high arc for close ridges. " +
+                "Direct prefers a straight approach on clear ground and keeps terrain avoidance. " +
+                "HighArc climbs early for a steep approach, increasing exposure. Short launches use Auto.");
+        }
+
         sealed class SeaWraithSalvo
         {
             public readonly int WaveId;
@@ -1470,6 +1480,7 @@ namespace NukeOps.NX
             Vector3 lastKnownVel;
             bool isGroundTarget;
             bool committedDive;
+            SeaWraithRules.GroundAttackState groundAttackState;
 
             int serial;
             uint targetKey;
@@ -1496,7 +1507,7 @@ namespace NukeOps.NX
             public int AssignedLane => lane;
             public bool HasAssignedRole => hasRole;
             public float EstimatedRemainingPath => estRemainingPath;
-            public bool IsCommittedTerminal => committedDive || (role == SeaWraithRules.Role.PopUpDive && hasRole && CurrentHorizDist(lastKnownPos) <= SeaWraithRules.PopUpStartRange);
+            public bool IsCommittedTerminal => committedDive || groundAttackState.IsActive || (role == SeaWraithRules.Role.PopUpDive && hasRole && CurrentHorizDist(lastKnownPos) <= SeaWraithRules.PopUpStartRange);
 
             static bool IsShipUnit(Unit u)
             {
@@ -1521,6 +1532,8 @@ namespace NukeOps.NX
                 lastKnownVel = target != null && target.rb != null ? target.rb.velocity : Vector3.zero;
                 isGroundTarget = target != null ? !IsShipUnit(target) : (aim.y > 4.0f);
                 committedDive = false;
+                groundAttackState = default;
+                groundAttackState.Profile = landProfile?.Value ?? SeaWraithRules.LandProfile.Auto;
                 hasRole = false;
                 hasFlankPlan = false;
                 jinkState = default;
@@ -1597,7 +1610,7 @@ namespace NukeOps.NX
                     hasFlankPlan);
             }
 
-            void SampleForwardTerrain(Vector3 localPos, Vector3 horizDir, float speed, float hDist, out float curGroundGlobalY, out bool curOverLand, out int sampleCount)
+            void SampleForwardTerrain(Vector3 localPos, Vector3 horizDir, float speed, float hDist, out float curGroundGlobalY, out bool curOverLand, out int sampleCount, Vector3? velHorizDir = null)
             {
                 int mask = PhysicsLayers.AutopilotAvoid.value;
                 float seaLocalY = Datum.LocalSeaY;
@@ -1605,7 +1618,7 @@ namespace NukeOps.NX
                 // Ground height directly beneath missile
                 curGroundGlobalY = 0f;
                 curOverLand = false;
-                if (Physics.Linecast(localPos + Vector3.up * 20f, new Vector3(localPos.x, seaLocalY - 10f, localPos.z), out var underHit, mask))
+                if (Physics.Linecast(localPos + Vector3.up * 50f, new Vector3(localPos.x, seaLocalY - 10f, localPos.z), out var underHit, mask))
                 {
                     float gY = underHit.point.y - seaLocalY;
                     if (gY > 0.5f)
@@ -1614,6 +1627,9 @@ namespace NukeOps.NX
                         curOverLand = true;
                     }
                 }
+
+                bool checkVelDir = velHorizDir.HasValue && Vector3.Dot(horizDir, velHorizDir.Value) < 0.996f;
+                Vector3 vDir = velHorizDir ?? horizDir;
 
                 float maxProbeDist = Mathf.Max(hDist - 120f, 100f);
                 sampleCount = 0;
@@ -1636,8 +1652,61 @@ namespace NukeOps.NX
                             isLand = true;
                         }
                     }
+
+                    // When turning or S-weaving over land, also probe along current velocity heading and keep the higher ground
+                    if (checkVelDir)
+                    {
+                        Vector3 vProbe = localPos + vDir * d;
+                        if (Physics.Linecast(new Vector3(vProbe.x, seaLocalY + 5000f, vProbe.z), new Vector3(vProbe.x, seaLocalY - 50f, vProbe.z), out var vHit, mask))
+                        {
+                            float vhy = vHit.point.y - seaLocalY;
+                            if (vhy > 0.5f && vhy > gGlobalY)
+                            {
+                                gGlobalY = vhy;
+                                isLand = true;
+                            }
+                        }
+                    }
+
                     terrainSamples[sampleCount++] = new SeaWraithRules.TerrainSample(d, gGlobalY, isLand);
                 }
+            }
+
+            static bool CheckGroundCleanLos(Vector3 localPos, Vector3 targetLocalPos, float hDist, float curAgl)
+            {
+                if (hDist <= 90f) return true;
+                int mask = PhysicsLayers.AutopilotAvoid.value;
+
+                // Stop slightly short of the target so the ground directly under the target doesn't false-block LOS
+                Vector3 tgtAim = targetLocalPos + Vector3.up * 2.5f;
+                Vector3 startMain = localPos + Vector3.up * 1.5f;
+                Vector3 delta = tgtAim - startMain;
+                float len = delta.magnitude;
+                if (len <= 40f) return true;
+
+                float stopShort = Mathf.Clamp(hDist * 0.08f, 18f, 55f);
+                Vector3 endMain = startMain + delta * Mathf.Clamp01((len - stopShort) / len);
+                if (Physics.Linecast(startMain, endMain, mask))
+                    return false;
+
+                // Second belly-clearance ray so a razor-thin ridge graze never counts as a clean terminal LOS
+                if (hDist > 260f && curAgl > 6f)
+                {
+                    float bellyDrop = Mathf.Clamp(curAgl * 0.35f, 3f, 11f);
+                    Vector3 startBelly = localPos - Vector3.up * bellyDrop;
+                    Vector3 tgtBelly = targetLocalPos + Vector3.up * 4.5f;
+                    Vector3 dBelly = tgtBelly - startBelly;
+                    float bLen = dBelly.magnitude;
+                    if (bLen > 60f)
+                    {
+                        float bStop = Mathf.Clamp(hDist * 0.10f, 30f, 75f);
+                        Vector3 endBelly = startBelly + dBelly * Mathf.Clamp01((bLen - bStop) / bLen);
+                        if (Physics.Linecast(startBelly, endBelly, mask))
+                            return false;
+                    }
+                }
+
+                return true;
             }
 
             void SampleTerminalTerrain(Vector3 localPos, Vector3 horizDir, float hDist, out float curGroundGlobalY, out bool curOverLand, out int sampleCount)
@@ -1657,7 +1726,7 @@ namespace NukeOps.NX
                     }
                 }
 
-                float maxProbeDist = Mathf.Min(hDist - 30f, 7500f);
+                float maxProbeDist = Mathf.Min(hDist - 25f, 9500f);
                 sampleCount = 0;
                 if (maxProbeDist < 50f) return;
 
@@ -1817,11 +1886,28 @@ namespace NukeOps.NX
                     float lookG = Mathf.Min(hDist, Mathf.Max(spd * 1.6f, 900f));
                     float popStartRange = SeaWraithRules.GroundPopUpStartRange;
 
-                    if (!hasCustomWaypoint && (committedDive || hDist <= 8500f))
+                    if (!hasCustomWaypoint && (groundAttackState.IsActive || hDist <= 10500f))
                     {
-                        SampleTerminalTerrain(missile.transform.position, fwd, hDist, out float termCurGY, out _, out int termCnt);
-                        if (SeaWraithRules.ComputePopUpDive(
-                            ref committedDive,
+                        Vector3 localPos = missile.transform.position;
+                        Vector3 targetLocalPos = localPos + toLead;
+                        SampleTerminalTerrain(localPos, fwd, hDist, out float termCurGY, out _, out int termCnt);
+                        float curAgl = Mathf.Max(mPos.y - termCurGY, 0f);
+                        bool hasPhysicsCleanLos = CheckGroundCleanLos(localPos, targetLocalPos, hDist, curAgl);
+
+                        // A short reverse slope can fall between the long-range terrain samples.
+                        if (!groundAttackState.IsActive && groundAttackState.Profile == SeaWraithRules.LandProfile.HighArc
+                            && hDist >= 10000f && curAgl < 1000f)
+                            groundAttackState.SteepApproach = true;
+                        else if (!groundAttackState.IsActive && hDist > 8000f && !hasPhysicsCleanLos)
+                        {
+                            Vector3 end = targetLocalPos + Vector3.up * 3f;
+                            Vector3 back = Vector3.up * 0.45f - fwd;
+                            groundAttackState.SteepApproach = Physics.Linecast(end + back * 500f,
+                                end + back * 30f, PhysicsLayers.AutopilotAvoid.value);
+                        }
+
+                        if (SeaWraithRules.ComputeGroundAttack(
+                            ref groundAttackState,
                             mPos.y,
                             mVel.y,
                             spd,
@@ -1832,35 +1918,41 @@ namespace NukeOps.NX
                             lookG,
                             terrainSamples,
                             termCnt,
-                            true,
-                            0,
-                            out float popAimY,
-                            out float popThrottle,
-                            out popStartRange))
+                            hasPhysicsCleanLos,
+                            dt,
+                            out float strikeAimY,
+                            out float strikeThrottle,
+                            out popStartRange,
+                            out bool aimAtTarget))
                         {
-                            missile.SetThrottle(popThrottle);
-                            GlobalPosition strikeAim = committedDive
-                                ? new GlobalPosition(lead.x, popAimY, lead.z)
-                                : new GlobalPosition(mPos.x + fwd.x * lookG, popAimY, mPos.z + fwd.z * lookG);
+                            committedDive = groundAttackState.IsTerminal;
+                            missile.SetThrottle(strikeThrottle);
+                            GlobalPosition strikeAim = aimAtTarget
+                                ? new GlobalPosition(lead.x, strikeAimY, lead.z)
+                                : new GlobalPosition(mPos.x + fwd.x * lookG, strikeAimY, mPos.z + fwd.z * lookG);
                             missile.SetAimpoint(strikeAim, lastKnownVel);
                             return true;
                         }
                     }
 
-                    // En-route / evasive S-weave with unique non-colliding phase & multi-point ridge lookahead
+                    // En-route terrain-following with dual-direction (aim + velocity) lookahead and higher overland clearance
+                    Vector3 velHoriz = new Vector3(mVel.x, 0f, mVel.z);
+                    Vector3? velDirH = velHoriz.sqrMagnitude > 25f ? (Vector3?)velHoriz.normalized : null;
+
                     float latG = 0f;
-                    if (!hasCustomWaypoint && hDist <= 9500f && hDist > popStartRange)
+                    if (!hasCustomWaypoint && !groundAttackState.IsActive && hDist <= 9500f && hDist > popStartRange + 1200f)
                     {
-                        float envInG = SeaWraithRules.SmoothStep(9500f, 7000f, hDist);
-                        float envOutG = SeaWraithRules.SmoothStep(popStartRange, popStartRange + 1300f, hDist);
-                        latG = Mathf.Sin(now * groundWeaveOmega + groundWeavePhase) * 340f * envInG * envOutG;
+                        float envInG = SeaWraithRules.SmoothStep(9500f, 7200f, hDist);
+                        float envOutG = SeaWraithRules.SmoothStep(popStartRange + 1200f, popStartRange + 2400f, hDist);
+                        latG = Mathf.Sin(now * groundWeaveOmega + groundWeavePhase) * 260f * envInG * envOutG;
                     }
                     Vector3 aimFlatG = fwd * lookG + right * latG;
                     Vector3 dirG = aimFlatG.sqrMagnitude > 1f ? aimFlatG.normalized : fwd;
-                    SampleForwardTerrain(missile.transform.position, dirG, spd, hDist, out float curGY, out bool curLandG, out int cntG);
+                    SampleForwardTerrain(missile.transform.position, dirG, spd, hDist, out float curGY, out bool curLandG, out int cntG, velDirH);
                     float aimYG = SeaWraithRules.ComputeSkimAimY(
                         ref altState, mPos.y, mVel.y, spd, 0f, curGY, curLandG,
-                        SeaWraithRules.SeaGroundApproachAlt, lookG, terrainSamples, cntG, dt);
+                        SeaWraithRules.SeaGroundApproachAlt, lookG, terrainSamples, cntG, dt,
+                        SeaWraithRules.GroundLandClearAlt);
                     missile.SetAimpoint(new GlobalPosition(mPos.x + aimFlatG.x, aimYG, mPos.z + aimFlatG.z), lastKnownVel);
                     return true;
                 }

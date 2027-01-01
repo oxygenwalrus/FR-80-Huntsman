@@ -51,7 +51,7 @@ namespace NukeOps.NX
         {
             if (pressed || !driver) return;
             pressed=true;
-            driver.DeployManual();
+            driver.PressStation();
             ammo=driver.Remaining;
         }
         void LateUpdate()

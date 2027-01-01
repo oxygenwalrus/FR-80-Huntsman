@@ -16,7 +16,7 @@ namespace NukeOps.NX
 
         internal static void Apply(Harmony harmony)
         {
-            var hook = AccessTools.TypeByName("TailHook");
+            var hook = global::NukeOps.NX.GameTypes.Named("TailHook");
             var start = hook != null ? AccessTools.Method(hook, "Start") : null;
             if (start == null) { Plugin.Log.LogWarning("Tail hook trim: TailHook.Start not found; the stock deployed angle stays"); return; }
             harmony.Patch(start, postfix: new HarmonyMethod(typeof(TailHookTrim), nameof(AfterStart)));

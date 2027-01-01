@@ -45,7 +45,7 @@ namespace NukeOps.NX
         // The stand-in the game already shows for an aircraft without a tag.
         static string PresenceName()
         {
-            var field = AccessTools.Field(AccessTools.TypeByName("NuclearOption.Social.RichPresenceManager"), "fallbackAircraft");
+            var field = AccessTools.Field(global::NukeOps.NX.GameTypes.Named("NuclearOption.Social.RichPresenceManager"), "fallbackAircraft");
             if (field != null)
                 foreach (var manager in Resources.FindObjectsOfTypeAll(field.DeclaringType))
                     if (field.GetValue(manager) is AircraftDefinition stand && !string.IsNullOrEmpty(stand.WorkshopTag)) return stand.WorkshopTag;

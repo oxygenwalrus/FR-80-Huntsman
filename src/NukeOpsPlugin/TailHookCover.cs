@@ -49,7 +49,7 @@ namespace NukeOps.NX
 
         internal static void Apply(Harmony harmony)
         {
-            var hook = AccessTools.TypeByName("TailHook");
+            var hook = global::NukeOps.NX.GameTypes.Named("TailHook");
             var start = hook != null ? AccessTools.Method(hook, "Start") : null;
             var fixedUpdate = hook != null ? AccessTools.Method(hook, "FixedUpdate") : null;
             try

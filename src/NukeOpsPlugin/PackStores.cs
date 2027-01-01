@@ -48,7 +48,7 @@ namespace NukeOps.NX
         {
             try
             {
-                var api = AccessTools.TypeByName("Blueprinter.Api");
+                var api = global::NukeOps.NX.GameTypes.Named("Blueprinter.Api");
                 var setState = api != null ? AccessTools.Method(api, "SetState") : null;
                 currentState = api != null ? AccessTools.Property(api, "CurrentState") : null;
                 if (setState == null || currentState == null)
@@ -56,22 +56,38 @@ namespace NukeOps.NX
                 if (AccessTools.Field(typeof(WeaponMount), "jsonKey") == null || AccessTools.Field(typeof(Encyclopedia), "weaponMounts") == null || AccessTools.Field(typeof(Encyclopedia), "IndexLookup") == null
                     || AccessTools.Field(typeof(Encyclopedia), "WeaponLookup") == null)
                 { Plugin.Log.LogError("Packed stores: WeaponMount.jsonKey / Encyclopedia.weaponMounts / IndexLookup / WeaponLookup not found in this game version; off"); Broken = true; return; }
-                harmony.Patch(setState, postfix: new HarmonyMethod(typeof(PackStores), nameof(AfterSetState)));
-                AfterSetState();                                    // Blueprinter already Ready (a late load): run now
+                harmony.Patch(setState, postfix: new HarmonyMethod(typeof(PackStores), nameof(Register)));
+                Register();                                         // Blueprinter already Ready (a late load): run now
             }
             catch (Exception e) { Fail("load", e); }
         }
 
-        static void AfterSetState()
+        // Everything this DLL appends to Encyclopedia.IndexLookup goes through here, in ONE order: the packed stores, then the Kestrel pod, then the Dart II.
+        // A position in that list is what the network sends for a unit or a weapon, so a client and a dedicated server must append alike. Two separate
+        // triggers did not: whichever ran first depended on startup timing, and a joining player could read NX_DartII's number as a packed weapon mount.
+        internal static void Register()
         {
-            if (Broken || done || currentState == null) return;
             try
             {
-                if (currentState.GetValue(null, null)?.ToString() != "Ready") return;
-                done = true;
-                Run();
+                string state = currentState?.GetValue(null, null)?.ToString();
+                if (currentState != null && state != "Ready" && state != "Failed") return;        // nothing is appended while Blueprinter is still adding its own entries
+                if (!Broken && !done && state == "Ready")
+                {
+                    done = true;
+                    try { Run(); } catch (Exception e) { Fail("Run", e); }
+                }
+                GateEventWeapons();
+                global::Kestrel.Register();                                                      // always after the packed stores, also when they are off
             }
-            catch (Exception e) { Fail("Run", e); }
+            catch (Exception e) { Plugin.Log.LogError($"Weapon registration failed ({e.GetType().Name}: {e.Message})"); }
+        }
+
+        // The 20 kt Helios-N is event content, but the bundle leaves it open in every mission. Flagged like this the game leaves it out of the loadout menu and the server
+        // refuses it unless the mission allows event content (as for Solstice). Set at load, before any mission, on client and server alike.
+        static void GateEventWeapons()
+        {
+            if (Encyclopedia.WeaponLookup != null && Encyclopedia.WeaponLookup.TryGetValue("HW_hypersonic_nuke_x2_combined", out var mount) && mount != null)
+                AccessTools.Field(typeof(WeaponMount), "isEventContent").SetValue(mount, true);
         }
 
         static void Run()
@@ -85,6 +101,7 @@ namespace NukeOps.NX
                 var opts = Read(prefab.transform);
                 if (opts.Count == 0) continue;
                 Build(enc, def, prefab, opts);
+                HuntsmanOptions.Install(def);
             }
         }
 

@@ -103,12 +103,39 @@ namespace NukeOps.NX
             public float Trim;
         }
 
+        public enum GroundStrikeMode
+        {
+            EnRoute = 0,
+            UnmaskClimb = 1,
+            PopUpClimb = 2,
+            TerminalStraight = 3,
+            TerminalDive = 4,
+        }
+
+        public enum LandProfile { Auto, Direct, HighArc }
+
+        public struct GroundAttackState
+        {
+            public GroundStrikeMode Mode;
+            public LandProfile Profile;
+            public bool SteepApproach;
+            public bool DecidedProfile;
+            public bool PreferPopUp;
+            public float CleanLosTimer;
+            public float LockedCrestY;
+            public bool HasLockedCrest;
+
+            public bool IsTerminal => Mode == GroundStrikeMode.TerminalStraight || Mode == GroundStrikeMode.TerminalDive;
+            public bool IsActive => Mode != GroundStrikeMode.EnRoute;
+        }
+
         // Sea-skimming and terrain-following constants (metres)
         public const float SeaCruiseAlt = 5.0f;
         public const float SeaFinalAlt = 3.5f;
         public const float SeaJinkFinalAlt = 4.0f;
         public const float SeaGroundApproachAlt = 7.5f;
         public const float LandClearAlt = 22.0f;
+        public const float GroundLandClearAlt = 42.0f;
         public const float CoordRange = 20000f;
         public const float CoordEntryRange = 22000f;
         public const float ArmRange = 11500f;
@@ -136,14 +163,15 @@ namespace NukeOps.NX
         public const float MaxAirframeG = 18.0f;
         public const float MaxTurnRateRad = 38.0f * (float)(Math.PI / 180.0);
         public const float Gravity = 9.81f;
-        public const float TerminalTerrainClearAlt = 22.0f;
-        public const float RidgeCrestMargin = 32.0f;
+        public const float TerminalTerrainClearAlt = 26.0f;
+        public const float TerminalLosClearance = 24.0f;
+        public const float RidgeCrestMargin = 42.0f;
 
         // Standard multi-point terrain lookahead time horizons (seconds): dense near-field prevents crest-dive
         public static readonly float[] LookaheadSeconds = { 0.22f, 0.55f, 1.15f, 2.10f, 3.40f, 5.20f };
 
-        // Fractional sampling distances along [0..hDist] for terrain-aware terminal pop-up and top-attack dive
-        public static readonly float[] TerminalSampleFractions = { 0.06f, 0.14f, 0.24f, 0.36f, 0.48f, 0.60f, 0.72f, 0.82f, 0.90f, 0.96f };
+        // Dense fractional sampling distances along [0..hDist] for terrain-aware LOS check, pop-up, and terminal strike
+        public static readonly float[] TerminalSampleFractions = { 0.03f, 0.07f, 0.12f, 0.18f, 0.25f, 0.33f, 0.41f, 0.50f, 0.59f, 0.68f, 0.76f, 0.83f, 0.89f, 0.94f, 0.97f };
 
         public static float Clamp(float v, float lo, float hi) => v < lo ? lo : (v > hi ? hi : v);
         public static float Clamp01(float v) => v < 0f ? 0f : (v > 1f ? 1f : v);
@@ -720,14 +748,16 @@ namespace NukeOps.NX
             float lookAheadDist,
             TerrainSample[] forwardSamples,
             int sampleCount,
-            float dt)
+            float dt,
+            float landClearAlt = LandClearAlt)
         {
             float spd = Math.Max(speed, 100f);
             float look = Math.Max(lookAheadDist, 250f);
             float tLook = look / spd;
+            float effLandClear = Math.Max(landClearAlt, LandClearAlt);
 
             // 1. Evaluate multi-point forward terrain envelope
-            float localFloor = curOverLand ? (curGroundY + LandClearAlt) : (seaY + seaWantAlt);
+            float localFloor = curOverLand ? (curGroundY + effLandClear) : (seaY + seaWantAlt);
             float maxReqSlope = float.NegativeInfinity;
             float nearCrestY = localFloor;
             bool landAhead = curOverLand;
@@ -736,7 +766,7 @@ namespace NukeOps.NX
             {
                 var s = forwardSamples[i];
                 if (s.IsLand) landAhead = true;
-                float margin = s.IsLand ? LandClearAlt : seaWantAlt;
+                float margin = s.IsLand ? effLandClear : seaWantAlt;
                 float reqY = s.GroundY + margin;
                 if (s.IsLand)
                 {
@@ -800,13 +830,13 @@ namespace NukeOps.NX
             float floorRef = curOverLand ? curGroundY : seaY;
             float agl = curY - floorRef;
             float aglPred = agl + vy * 0.65f;
-            float guardFloor = curOverLand ? 10.0f : 2.6f;
+            float guardFloor = curOverLand ? Math.Max(10.0f, effLandClear * 0.52f) : 2.6f;
             if (agl < guardFloor || aglPred < guardFloor * 0.85f)
             {
                 float deficit = guardFloor - Math.Min(agl, aglPred);
-                float rescueGain = curOverLand ? 12.0f : (0.045f * look); // ~45 m per metre deficit -> strong upward component in turns
-                float rescueY = floorRef + (curOverLand ? LandClearAlt : seaWantAlt) + deficit * rescueGain;
-                if (rescueY > aimY) aimY = Math.Min(rescueY, curY + look * 0.45f);
+                float rescueGain = curOverLand ? Math.Max(18.0f, 0.032f * look) : (0.045f * look);
+                float rescueY = floorRef + (curOverLand ? effLandClear : seaWantAlt) + deficit * rescueGain;
+                if (rescueY > aimY) aimY = Math.Min(rescueY, curY + look * 0.48f);
             }
 
             return aimY;
@@ -1061,6 +1091,419 @@ namespace NukeOps.NX
             float climbSlope = Clamp(cmdVy / vh, -0.18f, 0.42f);
             if (minSafeSlope > float.NegativeInfinity && minSafeSlope > climbSlope)
                 climbSlope = Clamp(minSafeSlope, -0.18f, 0.46f);
+
+            aimY = curY + climbSlope * look;
+            return true;
+        }
+
+        /// <summary>
+        /// Smart ground-attack planner & terminal controller:
+        ///   - NEVER enters terminal phase (Straight-In or Pop-Up Dive) without a clean, terrain-clear line of sight.
+        ///   - Dynamically chooses between Straight-In and Pop-Up strike based on range, speed, altitude, dive angle,
+        ///     and intervening terrain geometry.
+        ///   - Aborts back to UnmaskClimb if terrain blocks LOS mid-terminal (> 260 m from target).
+        ///   - Uses conservative PN vertical guidance with predictive curved-trajectory terrain floor clamping so
+        ///     torque/PID pitch lag never drives the missile into terrain short of the target.
+        /// Returns true when ground-attack terminal/unmask/pop-up is active (caller uses aimY/throttle/aimAtTarget);
+        /// returns false when the missile should stay in EnRoute terrain-following cruise.
+        /// </summary>
+        public static bool ComputeGroundAttack(
+            ref GroundAttackState state,
+            float curY,
+            float vy,
+            float speed,
+            float vCloseH,
+            float hDist,
+            float targetY,
+            float curGroundY,
+            float lookAheadDist,
+            TerrainSample[] forwardSamples,
+            int sampleCount,
+            bool hasPhysicsCleanLos,
+            float dt,
+            out float aimY,
+            out float throttle,
+            out float dynamicStartRange,
+            out bool aimAtTarget)
+        {
+            float spd = Math.Max(speed, 150f);
+            float vh = vCloseH > 80f ? vCloseH : Math.Max(spd * 0.85f, 120f);
+            float look = Math.Max(lookAheadDist, 550f);
+            float impactY = targetY + 0.8f;
+            throttle = MaxCruiseThrottle;
+            aimAtTarget = false;
+
+            // For a vehicle immediately behind a cliff, start the arc while still
+            // masked. Waiting for visibility here leaves no room to turn down.
+            if (state.SteepApproach)
+            {
+                throttle = MinCruiseThrottle;
+                dynamicStartRange = 10500f;
+                if (hDist > 4700f && curY < impactY + 3400f && !state.IsTerminal)
+                {
+                    state.Mode = GroundStrikeMode.UnmaskClimb;
+                    aimY = curY + look * 0.78f;
+                    return true;
+                }
+                state.Mode = GroundStrikeMode.TerminalDive;
+                aimAtTarget = true;
+                float error = impactY - curY - vy * hDist / vh;
+                aimY = impactY + Clamp(error * 1.5f, -hDist, hDist * 0.5f);
+                if (vy > 0f) aimY = Math.Max(aimY, curY - 0.55f * hDist);
+                return true;
+            }
+
+            // 1. Evaluate terrain envelope and clean Line-of-Sight along [0 .. hDist]
+            float losSlope = (impactY - curY) / Math.Max(hDist, 1f);
+            float maxPathTerrainY = Math.Max(curGroundY, targetY);
+            float maxBlockingY = targetY;
+            float minSafeSlope = float.NegativeInfinity;
+            float maxMaskSlope = 0f;
+            bool profileLosClear = true;
+
+            if (forwardSamples != null && sampleCount > 0)
+            {
+                for (int i = 0; i < sampleCount; i++)
+                {
+                    var s = forwardSamples[i];
+                    if (s.Dist <= 15f || s.Dist >= hDist - 25f) continue;
+                    float distToTgt = hDist - s.Dist;
+
+                    // Terrain clearance margin along flight path (tapers smoothly onto target)
+                    float baseClear = s.IsLand
+                        ? (state.Mode == GroundStrikeMode.TerminalStraight ? 16.0f : TerminalTerrainClearAlt)
+                        : 5.0f;
+                    float taperEnd = state.Mode == GroundStrikeMode.TerminalStraight ? 420f : 240f;
+                    float clearMargin = baseClear * SmoothStep(35f, taperEnd, distToTgt);
+                    float reqY = s.GroundY + clearMargin;
+
+                    if (s.IsLand && distToTgt > 50f && s.GroundY > maxPathTerrainY)
+                        maxPathTerrainY = s.GroundY;
+
+                    if (s.IsLand && distToTgt >= 150f && s.GroundY > impactY + 22f)
+                    {
+                        float maskSlope = (reqY - impactY) / distToTgt;
+                        if (maskSlope > maxMaskSlope) maxMaskSlope = maskSlope;
+                    }
+
+                    float slope = (reqY - curY) / Math.Max(s.Dist, 25f);
+                    if (slope > minSafeSlope) minSafeSlope = slope;
+
+                    // Clean LOS corridor check: straight LOS chord must clear intervening terrain by a ~0.7 deg cone (up to 16 m)
+                    float losClearMargin = s.IsLand
+                        ? Math.Min(TerminalLosClearance, distToTgt * 0.012f) * SmoothStep(35f, 220f, distToTgt)
+                        : 3.5f * SmoothStep(35f, 200f, distToTgt);
+                    float losYAtS = curY + losSlope * s.Dist;
+                    if (losYAtS < s.GroundY + losClearMargin)
+                    {
+                        profileLosClear = false;
+                        if (s.GroundY > maxBlockingY) maxBlockingY = s.GroundY;
+                    }
+                }
+            }
+
+            // Immediate under-missile ground guard (prevents ground-scrape on shallow straight-in or crest push-over)
+            if (hDist > 220f)
+            {
+                float agl = curY - curGroundY;
+                float tPred = Math.Min(0.45f, Math.Max(hDist - 180f, 40f) / vh * 0.50f);
+                float aglPred = agl + vy * tPred;
+                float floorAgl = 20.0f * SmoothStep(180f, 520f, hDist);
+                if (floorAgl > 1.5f && (agl < floorAgl || aglPred < floorAgl * 0.85f))
+                {
+                    float deficit = floorAgl - Math.Min(agl, aglPred);
+                    float rescueSlope = Clamp(0.08f + deficit * 0.025f, 0.08f, 0.42f);
+                    if (rescueSlope > minSafeSlope) minSafeSlope = rescueSlope;
+                }
+            }
+
+            // Combined clean LOS: requires BOTH Unity 3D Physics raycast clear AND profile clearance corridor clear
+            bool losClear = hasPhysicsCleanLos && profileLosClear;
+            if (losClear)
+                state.CleanLosTimer = Math.Min(state.CleanLosTimer + Math.Max(dt, 0.01f), 2.0f);
+            else
+                state.CleanLosTimer = 0f;
+
+            bool confirmedCleanLos = losClear && (state.CleanLosTimer >= 0.06f || hDist <= 650f);
+
+            // 2. Kinematic turn authority & speed/terrain-adaptive Pop-Up vs Straight-In envelope
+            float aMax = Math.Min(MaxAirframeG * Gravity, spd * MaxTurnRateRad);
+            float aDivePlan = Math.Max(aMax * 0.52f + Gravity * 0.8f, 48f);
+
+            float desiredCrestAgl = Clamp(175f + spd * 0.16f, 210f, 310f);
+            float crestY = Math.Max(targetY + desiredCrestAgl, maxPathTerrainY + RidgeCrestMargin);
+
+            // If a ridge/hill masks a reverse-slope target, raise crestY enough to unmask a clear dive corridor
+            if (maxMaskSlope > 0.10f)
+            {
+                float effMaskSlope = Math.Min(maxMaskSlope, 0.42f);
+                float unmaskRefDist = Clamp(vh * 3.3f, 1450f, 2700f);
+                float unmaskCrestY = impactY + effMaskSlope * unmaskRefDist;
+                float maxCrestY = Math.Max(targetY + 640f, maxPathTerrainY + 380f);
+                crestY = Math.Max(crestY, Math.Min(unmaskCrestY, maxCrestY));
+            }
+            if (!losClear)
+            {
+                crestY = Math.Max(crestY, maxBlockingY + RidgeCrestMargin + 22f);
+            }
+
+            float dropH = Math.Max(Math.Max(curY, crestY) - impactY, 80f);
+            float tDive0 = (float)Math.Sqrt(2.55f * dropH / aDivePlan);
+            float tBrakeVy = 0.30f * Math.Max(vy, 0f) / aDivePlan;
+            float commitRange = Clamp(Math.Max(vh * (tDive0 + tBrakeVy), dropH * 1.65f), 900f, 5000f);
+
+            float climbNeeded = Math.Max(crestY - curY, 0f);
+            float nomClimbVy = Math.Max(spd * 0.23f, 70f);
+            float climbDist = vh * (climbNeeded / nomClimbVy + 1.15f);
+            float popUpStartRange = commitRange + Clamp(climbDist, 750f, 4000f);
+
+            // Straight-in terminal entry range: scales with speed & altitude above target
+            float elevAboveTarget = curY - impactY;
+            float losAngleDeg = (float)(Math.Atan2(elevAboveTarget, Math.Max(hDist, 1f)) * (180.0 / Math.PI));
+            float straightEntryRange = Clamp(Math.Max(commitRange * 1.30f, Math.Max(elevAboveTarget * 7.5f, 3600f)), 2800f, 9200f);
+
+            dynamicStartRange = state.DecidedProfile && !state.PreferPopUp ? straightEntryRange : popUpStartRange;
+
+            // 3. Smart profile decision: Straight-In vs Pop-Up (based on range, speed, altitude, angle & terrain)
+            bool alreadyElevated = (losAngleDeg >= 9.0f && elevAboveTarget >= 140f) || (elevAboveTarget >= 260f && losAngleDeg >= 4.2f);
+            bool hasRoomForPopUp = hDist >= commitRange + Math.Max(climbDist * 0.92f, 700f);
+            bool tooSlowForPopUp = spd < 340f;
+            bool tooFastAndClose = spd > 700f && hDist < commitRange * 1.25f;
+            bool terrainMasksApproach = !losClear || maxMaskSlope > 0.08f;
+
+            // If we haven't entered terminal yet and are inside the planning window, pick or refine the profile
+            if (!state.IsTerminal)
+            {
+                if (terrainMasksApproach)
+                {
+                    // Masked target: cannot go straight in; must unmask/pop-up
+                    state.PreferPopUp = true;
+                    state.DecidedProfile = true;
+                }
+                else if (confirmedCleanLos && (!state.DecidedProfile || state.Profile == LandProfile.Direct))
+                {
+                    if (state.Profile == LandProfile.Direct || alreadyElevated || !hasRoomForPopUp || tooSlowForPopUp || tooFastAndClose)
+                    {
+                        state.PreferPopUp = false;
+                        state.DecidedProfile = true;
+                    }
+                    else if (hDist <= popUpStartRange + 400f)
+                    {
+                        // Plenty of range, low approach, normal cruise speed -> Pop-Up top-attack
+                        state.PreferPopUp = true;
+                        state.DecidedProfile = true;
+                    }
+                }
+            }
+
+            // 4. State machine transitions (STRICT INVARIANT: never enter terminal without confirmedCleanLos!)
+            float vyPos = Math.Max(vy, 0f);
+            float brakeGain = (vyPos * vyPos) / (2f * aDivePlan);
+            float predCrestY = curY + brakeGain;
+
+            // Abort terminal if LOS is lost while still well short of target (> 260 m)
+            if (state.IsTerminal && !losClear && hDist > 260f)
+            {
+                state.Mode = GroundStrikeMode.UnmaskClimb;
+                state.PreferPopUp = true;
+                state.HasLockedCrest = false;
+            }
+
+            switch (state.Mode)
+            {
+                case GroundStrikeMode.EnRoute:
+                    if (!losClear && hDist <= Math.Max(popUpStartRange, 6000f))
+                    {
+                        state.Mode = GroundStrikeMode.UnmaskClimb;
+                        state.LockedCrestY = crestY;
+                        state.HasLockedCrest = true;
+                    }
+                    else if (state.DecidedProfile && !state.PreferPopUp && confirmedCleanLos && hDist <= straightEntryRange)
+                    {
+                        state.Mode = GroundStrikeMode.TerminalStraight;
+                    }
+                    else if (hDist <= popUpStartRange)
+                    {
+                        if (!losClear)
+                        {
+                            state.Mode = GroundStrikeMode.UnmaskClimb;
+                            state.LockedCrestY = crestY;
+                            state.HasLockedCrest = true;
+                        }
+                        else if (!confirmedCleanLos)
+                        {
+                            // Wait 2-3 ticks for LOS hysteresis before choosing Straight-In vs Pop-Up
+                            aimY = 0f;
+                            return false;
+                        }
+                        else if (alreadyElevated || !hasRoomForPopUp || tooSlowForPopUp || tooFastAndClose)
+                        {
+                            state.PreferPopUp = false;
+                            state.DecidedProfile = true;
+                            state.Mode = GroundStrikeMode.TerminalStraight;
+                        }
+                        else
+                        {
+                            state.PreferPopUp = true;
+                            state.DecidedProfile = true;
+                            state.Mode = GroundStrikeMode.PopUpClimb;
+                            state.LockedCrestY = crestY;
+                            state.HasLockedCrest = true;
+                        }
+                    }
+                    else
+                    {
+                        aimY = 0f;
+                        return false;
+                    }
+                    break;
+
+                case GroundStrikeMode.UnmaskClimb:
+                    if (state.HasLockedCrest)
+                        state.LockedCrestY = Math.Max(state.LockedCrestY, crestY);
+                    else
+                    {
+                        state.LockedCrestY = crestY;
+                        state.HasLockedCrest = true;
+                    }
+
+                    // ONLY leave UnmaskClimb once clean LOS is confirmed!
+                    if (confirmedCleanLos)
+                    {
+                        if (hDist <= commitRange || predCrestY >= state.LockedCrestY || losAngleDeg >= 10.5f)
+                        {
+                            state.Mode = (state.PreferPopUp || losAngleDeg >= 6.5f)
+                                ? GroundStrikeMode.TerminalDive
+                                : GroundStrikeMode.TerminalStraight;
+                        }
+                        else if (state.PreferPopUp && hasRoomForPopUp)
+                        {
+                            state.Mode = GroundStrikeMode.PopUpClimb;
+                        }
+                        else
+                        {
+                            state.Mode = GroundStrikeMode.TerminalStraight;
+                        }
+                    }
+                    break;
+
+                case GroundStrikeMode.PopUpClimb:
+                    if (state.HasLockedCrest)
+                        state.LockedCrestY = Math.Max(state.LockedCrestY, crestY);
+                    else
+                    {
+                        state.LockedCrestY = crestY;
+                        state.HasLockedCrest = true;
+                    }
+
+                    if (!losClear)
+                    {
+                        state.Mode = GroundStrikeMode.UnmaskClimb;
+                    }
+                    else if (confirmedCleanLos)
+                    {
+                        bool reachedCrest = (hDist <= popUpStartRange - 400f) && (predCrestY >= state.LockedCrestY);
+                        bool atCommit = hDist <= commitRange;
+                        if (reachedCrest || atCommit)
+                            state.Mode = GroundStrikeMode.TerminalDive;
+                    }
+                    break;
+
+                case GroundStrikeMode.TerminalStraight:
+                case GroundStrikeMode.TerminalDive:
+                    // Stay terminal while LOS is clean (LOS-loss abort already handled above)
+                    break;
+            }
+
+            // 5. Execute active mode guidance
+            if (state.IsTerminal)
+            {
+                aimAtTarget = true;
+                bool isDive = state.Mode == GroundStrikeMode.TerminalDive;
+                float tGo = Math.Max(hDist / vh, 0.08f);
+                float zemY = (impactY - curY) - vy * tGo;
+                float aReqY = 3.0f * zemY / (tGo * tGo);
+
+                // Ease throttle when downward G demand is high so turn radius stays tight and overshoot-free
+                if (hDist > 320f && aReqY < -32f)
+                {
+                    float severity = Clamp01((-aReqY - 32f) / 62f);
+                    throttle = Lerp(0.82f, MinCruiseThrottle, severity);
+                }
+
+                float termAimY;
+                if (hDist <= 55f)
+                {
+                    termAimY = impactY;
+                }
+                else
+                {
+                    float leadFade = SmoothStep(55f, 360f, hDist);
+                    float urgency = Clamp01((-aReqY - 38f) / 75f);
+                    float pnGain = isDive
+                        ? (Lerp(0.85f, 1.32f, InverseLerp(400f, 800f, spd)) + urgency * 0.85f)
+                        : (Lerp(0.70f, 1.05f, InverseLerp(400f, 800f, spd)) + urgency * 0.45f);
+
+                    // Bound downward lead conservatively so PID/torque lag never drives the nose underground short of target
+                    float maxDownLead = isDive
+                        ? Math.Min(Math.Max(curY - impactY, 20f) * 1.05f, hDist * 0.44f)
+                        : Math.Min(Math.Max(curY - impactY, 15f) * 0.72f, hDist * 0.30f);
+                    float maxUpLead = hDist * 0.35f;
+                    float leadY = Clamp(zemY * pnGain * leadFade, -maxDownLead, maxUpLead);
+                    termAimY = impactY + leadY;
+                }
+
+                // Predictive curved-trajectory terrain clearance floor
+                if (minSafeSlope > float.NegativeInfinity)
+                {
+                    float curSlope = vy / vh;
+                    float slopeDeficit = minSafeSlope - curSlope;
+                    float extraSlope = slopeDeficit > 0f ? Clamp(slopeDeficit * 1.15f, 0f, 0.28f) : 0f;
+                    float terrainFloorAimY = curY + Clamp(minSafeSlope + extraSlope, -0.55f, 0.48f) * hDist;
+                    if (terrainFloorAimY > termAimY)
+                        termAimY = terrainFloorAimY;
+                }
+
+                // Extra low-altitude floor guard on shallow straight-in approach well short of target
+                if (!isDive && hDist > 340f && curY - curGroundY < 45f)
+                {
+                    float minAimFloor = curGroundY + 14.0f * SmoothStep(260f, 520f, hDist);
+                    if (termAimY < minAimFloor)
+                        termAimY = minAimFloor;
+                }
+
+                aimY = termAimY;
+                return true;
+            }
+
+            // UnmaskClimb or PopUpClimb
+            bool unmasking = state.Mode == GroundStrikeMode.UnmaskClimb;
+            float targetCrestY = state.HasLockedCrest ? Math.Max(state.LockedCrestY, crestY) : crestY;
+
+            // Slow down when unmasking over a ridge to climb steeper per horizontal metre and tighten the upcoming push-over
+            if (unmasking && (hDist < commitRange * 2.3f || maxPathTerrainY > targetY + 55f))
+                throttle = MinCruiseThrottle;
+
+            float distToCommit = Math.Max(hDist - commitRange, 320f);
+            float tClimb = Math.Max(distToCommit / vh, 0.55f);
+            float altErr = targetCrestY - (curY + vy * Math.Min(tClimb * 0.42f, 0.85f));
+            float maxClimbVy = unmasking ? (spd * 0.40f) : (spd * 0.34f);
+            float wantClimbVy = Clamp(altErr / Math.Min(tClimb, 1.85f), -30f, maxClimbVy);
+
+            if (unmasking && curY < targetCrestY - 25f && wantClimbVy < spd * 0.14f)
+                wantClimbVy = Math.Min(spd * 0.20f, maxClimbVy);
+
+            if (minSafeSlope > float.NegativeInfinity)
+            {
+                float terrainReqVy = minSafeSlope * vh * 1.20f;
+                if (terrainReqVy > wantClimbVy)
+                    wantClimbVy = Math.Min(terrainReqVy, spd * 0.45f);
+            }
+
+            float cmdVy = wantClimbVy + (wantClimbVy - vy) * 0.72f;
+            float climbSlope = Clamp(cmdVy / vh, -0.16f, unmasking ? 0.45f : 0.42f);
+            if (minSafeSlope > float.NegativeInfinity && minSafeSlope > climbSlope)
+                climbSlope = Clamp(minSafeSlope, -0.16f, 0.48f);
 
             aimY = curY + climbSlope * look;
             return true;

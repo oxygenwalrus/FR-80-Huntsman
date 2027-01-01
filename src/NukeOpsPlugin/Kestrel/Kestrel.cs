@@ -21,14 +21,19 @@ public class Kestrel : MonoBehaviour
     void Update()
     {
         if (GameManager.gameState != lastState) { ids.Clear(); lastState = GameManager.gameState; }
-        if (!ready && Encyclopedia.Lookup != null && Encyclopedia.Lookup.ContainsKey("NukeOps_Huntsmen") && Encyclopedia.WeaponLookup != null && Encyclopedia.WeaponLookup.ContainsKey("AAM3_single_internal"))
-        {
-            ready = true;
-            try { Build(); } catch (Exception e) { Logger.LogError(e); }
-        }
+        if (!ready) NukeOps.NX.PackStores.Register();                 // only a late load gets here first; the order is kept by Register
 #if TEST
  Trial();
 #endif
+    }
+
+    // Called by PackStores.Register only: it fixes the place of the pod and the Dart II in the index list, after the packed stores.
+    internal static void Register()
+    {
+        if (ready || Logger == null || BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey("nomad.huntsman.kestrel")) return;
+        if (Encyclopedia.Lookup == null || !Encyclopedia.Lookup.ContainsKey("NukeOps_Huntsmen") || Encyclopedia.WeaponLookup == null || !Encyclopedia.WeaponLookup.ContainsKey("AAM3_single_internal")) return;
+        ready = true;
+        try { Build(); } catch (Exception e) { Logger.LogError(e); }
     }
 
     const string Key = "NX_M62_Kestrel";
@@ -129,7 +134,20 @@ public class Kestrel : MonoBehaviour
         go.SetActive(true);
         return go;
     }
-    void Build()
+    // The copied stock missile keeps only what launches the round. Its models and their level-of-detail groups are taken away.
+    static void RemoveDonorModel(GameObject store)
+    {
+        foreach (var lod in store.GetComponentsInChildren<LODGroup>(true)) DestroyImmediate(lod);
+        foreach (var r in store.GetComponentsInChildren<Renderer>(true))
+        {
+            if (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer)) { r.enabled = false; continue; }
+            var filter = r.GetComponent<MeshFilter>();
+            DestroyImmediate(r);
+            if (filter != null) DestroyImmediate(filter);
+        }
+    }
+
+    static void Build()
     {
         var enc = Encyclopedia.i;
         var aircraft = Encyclopedia.Lookup["NukeOps_Huntsmen"].unitPrefab;
@@ -172,8 +190,7 @@ public class Kestrel : MonoBehaviour
             var store = Instantiate(sample.gameObject, pod.transform, false); store.name = "Dart II " + id;
             store.transform.localPosition = model.transform.localPosition + model.transform.localRotation * tip.localPosition;
             store.transform.localScale = Vector3.one; store.transform.localRotation = Quaternion.identity;
-            foreach (var r in store.GetComponentsInChildren<Renderer>(true)) r.enabled = false;
-            foreach (var lod in store.GetComponentsInChildren<LODGroup>(true)) lod.enabled = false;
+            RemoveDonorModel(store);   // not just switched off: something can switch them on again, and they are four times the pod's length
             var weapon = store.GetComponent<MountedMissile>(); weapon.info = dart;
             Set(weapon, "railDelay", RailDelay); Set(weapon, "railSpeed", RailSpeed); Set(weapon, "railLength", RailLength);   // ejected hard, as the cap clears
             var lid = cover.gameObject.AddComponent<KestrelLid>(); lid.source = weapon; lid.tip = tip.gameObject;

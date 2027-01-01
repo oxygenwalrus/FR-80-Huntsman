@@ -297,7 +297,7 @@ namespace NukeOps.NX
         {
 #if NXF_ARGUS
 #endif
-            var tac = AccessTools.TypeByName("TacScreen");
+            var tac = global::NukeOps.NX.GameTypes.Named("TacScreen");
             var init = tac != null ? AccessTools.Method(tac, "Initialize") : null;
             if (init == null) { Plugin.Log.LogError("NX tac screen: TacScreen.Initialize not found; the fuel view and alert text stay static"); return; }
             harmony.Patch(init, postfix: new HarmonyMethod(typeof(CockpitScreensPatch), nameof(AfterInitialize)));

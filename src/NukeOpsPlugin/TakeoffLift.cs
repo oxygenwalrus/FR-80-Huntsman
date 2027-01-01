@@ -70,7 +70,8 @@ namespace NukeOps.NX
             float pitch = shaper != null && !shaper.failed ? shaper.S.lastOut : inputs.pitch;      // the command the elevons get
             float deg = TakeoffLiftRules.Incidence(amount, aircraft.speed, pitch);
             for (int i = 0; i < tilts.Length; i++)
-                if (tilts[i] != null && parts[i] != null && parts[i].IsChildOf(transform))
+                // not IsChildOf(transform): full physics moves every part out from under the aircraft, so only a broken-off part is skipped
+                if (tilts[i] != null && parts[i] != null && !parts[i].GetComponent<AeroPart>().IsDetached())
                     tilts[i].localRotation = rest[i] * Quaternion.Euler(-deg, 0f, 0f);              // - = leading edge up, as the LERX tilt in SlatSchedule
             applied = deg > 0f;
         }

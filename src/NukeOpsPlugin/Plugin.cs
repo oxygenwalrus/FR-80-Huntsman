@@ -80,6 +80,7 @@ namespace NukeOps.NX
             var names = typeof(Plugin).Assembly.GetManifestResourceNames();
             Log.LogInfo($"{PluginIds.Title} {typeof(Plugin).Assembly.GetName().Version} loaded (plugin {Guid} {PluginVersion}, acts on the aircraft '{NxOwn.Key}'); embedded bundles: {string.Join(", ", names)}");
             LogOtherNukeOpsDlls();
+            gameObject.AddComponent<WarmUp>();
             var harmony = new HarmonyLib.Harmony(Guid);
             Guard("Quick switches and host settings", () => Modes.Bind(Config));
 #if NXF_HUNTSMEN_WEAPONS && NXF_ARGUS
@@ -103,7 +104,7 @@ namespace NukeOps.NX
             if (NxOwn.Key == "huntsmen") Guard("ECHO", () => {
                 var tow = Config.Bind(EchoDecoy.Section,EchoDecoy.Key,true,EchoDecoy.Description);
                 EchoDecoy.ManualKey=Config.Bind(EchoDecoy.Section,"Deploy towed decoy",UnityEngine.KeyCode.Insert,
-                    "Deploy ECHO. Hold Shift and press this key to cut the tow. Works with automatic deployment off. None disables the key.");
+                    "Deploy ECHO. To cut the tow, hold Shift and press this key, or press the countermeasure button with TOW selected. Works with automatic deployment off. None disables the key.");
                 EchoDecoy.Setting = Modes.Automation(tow, "echo");
                 EchoDecoy.SetEnabled(tow.Value);
                 tow.SettingChanged += (_, e) => EchoDecoy.SetEnabled(tow.Value);
@@ -117,6 +118,7 @@ namespace NukeOps.NX
             Guard("ARGUS splash cue", () => TalosIsolation.ApplyKillCue(harmony));
             Guard("TALOS warning bearings", () => TalosIsolation.ApplyWarningBearings(harmony));
 #endif
+            Guard("Sensor skin", () => SensorSkin.Apply(harmony, Config));   // Huntsman passive sensing (SensorSkin.cs)
             Guard("LEVCON schedule", () => LevconSchedulePatch.Apply(harmony));
             Guard("Slat schedule", () => SlatSchedulePatch.Apply(harmony));
             if (NxOwn.Key == "huntsmen") Guard("Graphics", () => HuntsmanGraphics.Apply(harmony, Config));     // what is drawn, by what can be seen (HuntsmanGraphics.cs)
@@ -148,7 +150,8 @@ namespace NukeOps.NX
             Guard("Collider guard", () => ColliderGuardPatch.Apply(harmony));           // Huntsmen: own part colliders that sit 10 mm apart stop colliding (spark effect; ColliderGuard.cs; no-op without FIN_Fold_L)
             Guard("Release sequence", () => ReleaseSequencePatch.Apply(harmony));         // Huntsmen: bay-carried stores wait for their door and get an ejector, per mount (ReleaseSequence.cs; no-op without RELEASE.* markers)
             Guard("Bay interlock", () => BayInterlockPatch.Apply(harmony));            // Huntsmen: listed bay doors (and the stores behind them) stay shut while the gear is not locked up (BayInterlock.cs; no-op without BAYLOCK_* markers)
-            Guard("Packed stores", () => PackStores.Apply(harmony));                   // Huntsmen: bay options packed with single stores of the Aryx Weapon Pack, built at load from the pack's own store child, only when the pack is installed (PackStores.cs; no-op without PACKST.* markers)
+            Guard("Packed stores", () => PackStores.Apply(harmony));
+            Guard("Huntsman host limits", () => HostLimits.Apply(Config, harmony));                   // Huntsmen: bay options packed with single stores of the Aryx Weapon Pack, built at load from the pack's own store child, only when the pack is installed (PackStores.cs; no-op without PACKST.* markers)
             Guard("Aft-CG limit", () => AftLimitPatch.Apply(harmony));                // Huntsmen: aft-CG limit as a budget on the merged loadout menu and the server's vetting (AftLimit.cs; no-op without AFTLIM.* markers)
             Guard("Blast deflectors", () => BlastDeflector.Apply(harmony));             // Huntsmen: the Aryx carriers raise their jet blast deflectors for it (BlastDeflector.cs; no-op without that mod)
             Guard("Tail hook trim", () => TailHookTrim.Apply(harmony));                 // Huntsmen: the stock hook's deployed angle from the aircraft's TAILHOOK_a<deg> marker, on that hook only (TailHookTrim.cs; no-op without the marker)
@@ -174,6 +177,7 @@ namespace NukeOps.NX
 #if NXF_HUNTSMEN_WEAPONS
             Guard("Loading pictures", () => LoadingPictures.Apply(harmony));
             Guard("Salvo locks", () => SalvoLocks.Apply(harmony));             // a salvo keeps its own copy of the pilot's locks, every launch logged (SalvoLocks.cs)
+            Guard("Sea Wraith settings", () => HuntsmenWeapons.BindSeaWraith(Config));
             Guard("Huntsmen weapons", () => HuntsmenWeapons.Apply(harmony));   // Huntsman bespoke weapons (Longspear dual-mode Mach-6, Hive+12 Darts dispenser, Dart fin swap, Shrike II 2-stage separation); built only with NXF_HUNTSMEN_WEAPONS
             Guard("Helios watch", () => gameObject.AddComponent<HeliosWatch>());
             Guard("Dart II setting", () => global::Kestrel.Bind(Config));

@@ -369,7 +369,8 @@ namespace NukeOps.NX
         {
             ClearDetail();
             if (procSprite != null) { Destroy(procSprite); procSprite = null; }
-            if (procTex != null) { Destroy(procTex); procTex = null; }
+            if (procTex != null && procTex != keptTex) Destroy(procTex);
+            procTex = null;
         }
 
 #if NXF_ARGUS
@@ -768,6 +769,7 @@ namespace NukeOps.NX
             FreeProcTerrain();
             try
             {
+                if (ReuseTerrain(sp)) return;
                 int n = Mathf.RoundToInt(F("map.sample_px"));
                 var rt = RenderTexture.GetTemporary(n, n, 0, RenderTextureFormat.ARGB32);
                 var prev = RenderTexture.active;
@@ -802,16 +804,21 @@ namespace NukeOps.NX
                     Color seaCol = Col("map.sea_colour"), landCol = Col("map.land_colour");
                     int tSz = TerrainResolution(sp.texture, Mathf.RoundToInt(F("map.tex_px")));
                     var prt = RenderTexture.GetTemporary(tSz, tSz, 0, RenderTextureFormat.ARGB32);
+                    bool steps8 = Stepwise(tSz);
                     try
                     {
                         Graphics.Blit(sp.texture, prt);
+                        if (!steps8) {
                         RenderTexture.active = prt;
                         procTex = new Texture2D(tSz, tSz, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
                         procTex.ReadPixels(new Rect(0, 0, tSz, tSz), 0, 0, false);
                         RenderTexture.active = prev;
+                        }
                     }
-                    finally { RenderTexture.active = prev; RenderTexture.ReleaseTemporary(prt); }
-                    QueueTint(procTex.GetPixels32(), tSz, seaCol, landCol, pLow, span, gamma, fade);
+                    finally { RenderTexture.active = prev; if (!steps8) RenderTexture.ReleaseTemporary(prt); }
+                    tintSource = sp.texture;
+                    if (steps8) StartRead(prt, px => QueueTint(px, tSz, seaCol, landCol, pLow, span, gamma, fade));
+                    else QueueTint(procTex.GetPixels32(), tSz, seaCol, landCol, pLow, span, gamma, fade);
                     map.sprite = sp;
                     map.color = Col("map.tint");
                     terrain = $"found: sprite '{sp.name}' {sp.texture.width}x{sp.texture.height}, mean {lum:0.00} (pLow {pLow:0.00}..pHigh {pHigh:0.00}) -> queued {tSz}px, edgeFade {fade:0.00}";

@@ -106,6 +106,8 @@ namespace NukeOps.NX
             Plugin.Log.LogInfo($"Exhaust plume length on {aircraft.name}: {list.Count} flame(s), {MinLength:0.00}..1 of full length" + (staged > 0 ? $"; dry power / light-up / light stages on {staged} engine(s)" : ""));
         }
 
+        internal static void Warm() => SlotGlow.Prepare();
+
         // Reuse the flame controller's engine bindings, including engine-out state.
         internal void EnginePower(out float thrust, out float burner)
         {
@@ -162,7 +164,7 @@ namespace NukeOps.NX
         {
             try
             {
-                var nozzleType = AccessTools.TypeByName("JetNozzle");
+                var nozzleType = global::NukeOps.NX.GameTypes.Named("JetNozzle");
                 if (nozzleType == null) return;
                 var arrField = AccessTools.Field(nozzleType, "afterburners");
                 foreach (var nozzle in aircraft.GetComponentsInChildren(nozzleType, true))
@@ -234,8 +236,14 @@ namespace NukeOps.NX
                 return pixels;
             }
             static readonly int MapId = Shader.PropertyToID("_EmissionMap");
-            static Texture2D sharedMap;
-            static int users;
+            static Texture2D sharedMap;              // kept for the next jet once made
+            static System.Threading.Tasks.Task<Color32[]> ready;
+
+            // plain arithmetic, no Unity call: worked out in the background while the game loads
+            internal static void Prepare()
+            {
+                if (sharedMap == null && ready == null) ready = System.Threading.Tasks.Task.Run(() => Pixels());
+            }
 
             // Only override the glow renderer on this aircraft. Never edit the imported
             // texture or drive emission here. JetNozzle and Staged own brightness and shutoff.
@@ -255,13 +263,13 @@ namespace NukeOps.NX
                         wrapMode = TextureWrapMode.Clamp,
                         filterMode = FilterMode.Trilinear
                     };
-                    sharedMap.SetPixels32(Pixels());
+                    sharedMap.SetPixels32(ready != null ? ready.Result : Pixels());
+                    ready = null;
                     sharedMap.Apply(true, true);
                 }
                 previous = old;
                 var instance = renderer.material;
                 instance.SetTexture(MapId, sharedMap);
-                users++;
                 return instance;
             }
 
@@ -269,11 +277,6 @@ namespace NukeOps.NX
             {
                 if (instance != null && instance.GetTexture(MapId) == sharedMap)
                     instance.SetTexture(MapId, previous);
-                if (--users == 0 && sharedMap != null)
-                {
-                    UnityEngine.Object.Destroy(sharedMap);
-                    sharedMap = null;
-                }
             }
         }
 
@@ -718,10 +721,11 @@ namespace NukeOps.NX
     {
         internal static void Apply(Harmony harmony)
         {
-            var aircraft = AccessTools.TypeByName("Aircraft");
+            var aircraft = global::NukeOps.NX.GameTypes.Named("Aircraft");
             var awake = aircraft != null ? AccessTools.Method(aircraft, "Awake") : null;
             if (awake == null) { Plugin.Log.LogError("Exhaust plume: Aircraft.Awake not found; the flame keeps its full length"); return; }
             harmony.Patch(awake, postfix: new HarmonyMethod(typeof(ExhaustPlumePatch), nameof(AfterAwake)));
+            ExhaustPlume.Warm();
         }
 
         static void AfterAwake(object __instance)

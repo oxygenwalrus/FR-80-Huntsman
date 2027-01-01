@@ -43,7 +43,7 @@ namespace NukeOps.NX
             bool huntsmen = false;
             foreach (var t in NxOwn.Scan(ac)) if (t.name == "FIN_Fold_L") { huntsmen = true; break; }
             if (!huntsmen) return;                                            // nx and the others: untouched
-            var aero = AccessTools.TypeByName("AeroPart");
+            var aero = global::NukeOps.NX.GameTypes.Named("AeroPart");
             if (aero == null) return;
             var cols = new List<Collider>();
             var found = ac.GetComponentsInChildren(aero, true);
@@ -217,7 +217,7 @@ namespace NukeOps.NX
     {
         internal static void Apply(Harmony harmony)
         {
-            var aircraft = AccessTools.TypeByName("Aircraft");
+            var aircraft = global::NukeOps.NX.GameTypes.Named("Aircraft");
             if (aircraft == null) return;
             var awake = AccessTools.Method(aircraft, "Awake");
             if (awake != null) harmony.Patch(awake, postfix: new HarmonyMethod(typeof(ColliderGuardPatch), nameof(AfterAwake)));

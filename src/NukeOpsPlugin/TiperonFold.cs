@@ -42,7 +42,7 @@ namespace NukeOps.NX
             s.rest = new[] { l.localRotation, r.localRotation };
             s.foldedRot = new Quaternion[2];
             for (int i = 0; i < 2; i++) s.foldedRot[i] = s.rest[i] * Quaternion.Euler(0f, 0f, s.UpSign(s.layers[i], aircraft.transform) * s.angleDeg);
-            var gearType = AccessTools.TypeByName("LandingGear");
+            var gearType = global::NukeOps.NX.GameTypes.Named("LandingGear");
             if (gearType != null)
             {
                 s.gears = aircraft.GetComponentsInChildren(gearType, true);
@@ -106,7 +106,7 @@ namespace NukeOps.NX
     {
         internal static void Apply(Harmony harmony)
         {
-            var aircraft = AccessTools.TypeByName("Aircraft");
+            var aircraft = global::NukeOps.NX.GameTypes.Named("Aircraft");
             var awake = aircraft != null ? AccessTools.Method(aircraft, "Awake") : null;
             if (awake == null) { Plugin.Log.LogError("Tiperon fold: Aircraft.Awake not found; tiperons stay open"); return; }
             harmony.Patch(awake, postfix: new HarmonyMethod(typeof(TiperonFoldPatch), nameof(AfterAwake)));

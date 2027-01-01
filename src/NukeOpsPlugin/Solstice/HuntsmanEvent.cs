@@ -28,7 +28,7 @@ public sealed class HuntsmanEvent : BaseUnityPlugin
     void Awake()
     {
         plugin = this;
-        var loader = AccessTools.TypeByName("Blueprinter.Ops.EncyclopediaLoader");
+        var loader = global::NukeOps.NX.GameTypes.Named("Blueprinter.Ops.EncyclopediaLoader");
         new Harmony(Id).Patch(AccessTools.Method(loader, "Collect"),
             postfix: new HarmonyMethod(typeof(HuntsmanEvent), nameof(Collect)));
     }

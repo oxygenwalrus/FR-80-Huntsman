@@ -34,7 +34,7 @@ namespace NukeOps.NX
                 if (now >= nextFind)
                 {
                     nextFind = now + FindEvery;
-                    sides = FindObjectsOfType<FactionHQ>();
+                    sides = new System.Collections.Generic.List<FactionHQ>(FactionRegistry.GetAllHQs()).ToArray();
                 }
                 foreach (var hq in sides)
                 {

@@ -4,9 +4,9 @@
 
 **A tailless sixth-generation stealth fighter for Nuclear Option.** Hide your weapons inside, see the threat coming, and burn down the missile before it arrives.
 
-**Version 0.5.42** (flight-test build) · Nuclear Option 0.35 with the update of 21 December 2026 · by **Nomad**
+**Version 0.5.57** (flight-test build) · Nuclear Option 0.35 with the update of 21 December 2026 · by **Nomad**
 
-[**Download**](https://github.com/oxygenwalrus/FR-80-Huntsman/releases/tag/0.5.42) · [**Cockpit guide**](docs/COCKPIT.md) · [**Helmet display guide**](docs/HELMET.md) · [What's new](RELEASE-NOTES-0.5.42.md)
+[**Download**](https://github.com/oxygenwalrus/FR-80-Huntsman/releases/tag/0.5.57) · [**Cockpit guide**](docs/COCKPIT.md) · [**Helmet display guide**](docs/HELMET.md) · [What's new](RELEASE-NOTES-0.5.57.md)
 
 ## Why fly it
 
@@ -53,18 +53,18 @@ Shoot cues, support countdowns, missile arrows with closing clocks and gates to 
 
 Needs BepInEx 5 and [Blueprinter](https://github.com/nikkorap/NOBlueprinter-Releases/blob/main/README.md) (`com.nikkorap.blueprinter`) 2.2.0 or newer.
 
-1. Download `NukeOps_Huntsmen.zip` from the [release page](https://github.com/oxygenwalrus/FR-80-Huntsman/releases/tag/0.5.42).
+1. Download `NukeOps_Huntsmen.zip` from the [release page](https://github.com/oxygenwalrus/FR-80-Huntsman/releases/tag/0.5.57).
 2. Unpack both files (the DLL and `meta.json`) into `<Nuclear Option>\BepInEx\plugins\com.nikkorap.blueprinter\addons\nukeops.huntsmen\`.
 3. Delete any older Huntsman DLL there. Two copies register the aircraft twice.
 
 | Download | Aircraft |
 |---|---|
-| `NukeOps_Huntsmen.zip` (0.5.42) | the standard Huntsman, without vertical tails |
-| `NukeOps_Huntsmen_with_fins.zip` (0.5.43) | with the folding tail fins; by hand only |
+| `NukeOps_Huntsmen.zip` (0.5.57) | the standard Huntsman, without vertical tails |
+| `NukeOps_Huntsmen_with_fins.zip` (0.5.58) | with the folding tail fins; by hand only |
 
 Install one or the other, never both. In multiplayer everyone should use the same one.
 
-It spawns on land bases and, if their mods are installed, on the Aryx Supercarrier, the Aryx Helion-class carrier and p2082's Aethel Class carrier. If the Aryx Weapon Pack is installed, its stores are offered as extra bay options.
+It spawns on land bases and, if their mods are installed, on the Aryx Supercarrier, the Aryx Helion-class carrier and p2082's Aethel Class carrier. If the Aryx Weapon Pack is installed, its stores are offered as extra bay options. The forward bays, rear bays and wing stations are picked independently.
 
 ## Settings
 
@@ -77,6 +77,9 @@ Press F1 in game with the BepInEx Configuration Manager, or edit `BepInEx\config
 | Hades Missiles Defence | Automatic belly laser | on | The laser engages missiles fired at you, and nothing else. Manual use is unchanged. |
 | Hades Missiles Defence | Long-range pulse laser | off | The pulse laser kills aircraft from up to 5 km and damages them up to 12 km. Off: it kills inside 2 km, fading to nothing at 8 km. Online only the host's choice counts. |
 | M92 Kestrel | Dart II optical fallback | off | Single player only: a Dart II drawn off by a flare can find its target again by eye. |
+| Huntsman Sensor Skin | Locate airborne radars | on | A radar warning from an aircraft also puts it on your team's map. |
+| Huntsman Sensor Skin | Long-range optics | on | The all-round optical sensors see moving targets further. |
+| Huntsman multiplayer host | weapon caps and allow switches | unlimited, allowed | The host limits what each Huntsman may carry. |
 | Cockpit Screens | Custom radar screen | on | Our tactical map instead of the game's radar screen. |
 | Multiplayer (host) | Allow automation in multiplayer | **off** | Lets the automatic defences run online for every player with the mod. |
 | Multiplayer (host) | Everyone uses my settings | on | Players who joined use your choices for the big gameplay switches. |
@@ -94,9 +97,9 @@ There are also settings for **Graphics load** (for weaker PCs) and for the exter
 
 This is a flight-test build, checked in the game by scripted tests in single player. It has not been flown by hand or tested by two players online. Reports are very welcome.
 
-- Sea Wraith can still miss a single land vehicle.
-- The helmet's launch verdict (SHOOT, NO ESCAPE and the weapon line) can still lie over the range scale when the target is high and to the right.
-- A "FUEL --:-" readout that reads poorly has been reported.
+- Weapons have not yet been released from the new racks in the game.
+- The launch verdict lying over the range scale, reported earlier, has not been re-checked.
+- A "FUEL --:-" readout that reads poorly was reported earlier and has not been re-checked.
 - Small see-through spots remain from some angles around the exhaust, around the cockpit and on a damaged airframe.
 - The model in `model/` is still the RC1 airframe; the released DLL carries the newer one.
 
@@ -122,10 +125,10 @@ This is a flight-test build, checked in the game by scripted tests in single pla
 The aircraft bundle is not in `src/`: it is the `NukeOps_Huntsmen.nobp` resource embedded in the released DLL. With that file extracted:
 
 ```
-dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.5.42 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false -p:IncludeSourceRevisionInInformationalVersion=false "-p:PathMap=<full path to src\NukeOpsPlugin>=src" "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER%3BNXF_HUNTSMEN_WEAPONS%3BNXF_ARGUS%3BNXF_ECHO"
+dotnet build src/NukeOpsPlugin/NukeOps.NX.csproj -c Release -p:NxVersion=0.5.57 -p:NobpPath=<path to .nobp> -p:NxAssemblyName=NukeOps_Huntsmen -p:NxResourceName=NukeOps_Huntsmen.nobp -p:NxPluginGuid=nukeops.huntsmen "-p:NxPluginTitle=Nuke Ops Huntsmen" -p:DebugType=none -p:DebugSymbols=false -p:IncludeSourceRevisionInInformationalVersion=false "-p:PathMap=<full path to src\NukeOpsPlugin>=src" "-p:NxFeatures=NXF_HADES%3BNXF_HOOKCOVER%3BNXF_HUNTSMEN_WEAPONS%3BNXF_ARGUS%3BNXF_ECHO"
 ```
 
-Use the bundle from the 0.5.42 DLL. The version with fins is the same code with its own bundle and `-p:NxVersion=0.5.43`.
+Use the bundle from the 0.5.57 DLL. The version with fins is the same code with its own bundle and `-p:NxVersion=0.5.58`.
 
 ## AI assistance
 

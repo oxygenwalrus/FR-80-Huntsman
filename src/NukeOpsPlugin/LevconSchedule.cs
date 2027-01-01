@@ -19,7 +19,7 @@ namespace NukeOps.NX
 
         Rigidbody rb;
         Transform[] layers;
-        Transform[] parts;
+        AeroPart[] parts;
         Quaternion[] rest;
         float[] angle;
 
@@ -38,7 +38,7 @@ namespace NukeOps.NX
             var s = aircraft.gameObject.AddComponent<LevconSchedule>();
             s.rb = aircraft.GetComponent<Rigidbody>();
             s.layers = new[] { l, r };
-            s.parts = new[] { l.parent, r.parent };
+            s.parts = new[] { l.parent.GetComponent<AeroPart>(), r.parent.GetComponent<AeroPart>() };
             s.rest = new[] { l.localRotation, r.localRotation };
             s.angle = new float[2];
             Plugin.Log.LogInfo($"LEVCON schedule on {aircraft.name}: {Gain} x AoA, 0..{MaxDeg} deg, {RateDegPerSec} deg/s");
@@ -71,8 +71,8 @@ namespace NukeOps.NX
             }
             for (int i = 0; i < layers.Length; i++)
             {
-                // stop driving a LEVCON that has broken off (its part no longer under the aircraft)
-                if (layers[i] == null || parts[i] == null || !parts[i].IsChildOf(transform)) continue;
+                // stop driving a LEVCON that has broken off; not IsChildOf(transform): full physics moves every part out from under the aircraft
+                if (layers[i] == null || (parts[i] != null && parts[i].IsDetached())) continue;
                 angle[i] = Mathf.MoveTowards(angle[i], target, RateDegPerSec * rate * Time.fixedDeltaTime);
                 layers[i].localRotation = rest[i] * Quaternion.Euler(angle[i], 0f, 0f);
             }
@@ -83,7 +83,7 @@ namespace NukeOps.NX
     {
         internal static void Apply(Harmony harmony)
         {
-            var aircraft = AccessTools.TypeByName("Aircraft");
+            var aircraft = global::NukeOps.NX.GameTypes.Named("Aircraft");
             var awake = aircraft != null ? AccessTools.Method(aircraft, "Awake") : null;
             if (awake == null) { Plugin.Log.LogError("LEVCON schedule: Aircraft.Awake not found; LEVCONs stay stick-only"); return; }
             harmony.Patch(awake, postfix: new HarmonyMethod(typeof(LevconSchedulePatch), nameof(AfterAwake)));

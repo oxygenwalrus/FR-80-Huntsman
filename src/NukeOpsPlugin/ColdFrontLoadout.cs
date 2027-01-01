@@ -98,6 +98,7 @@ namespace NukeOps.NX
             config.DefaultPlayerLoadout = new Loadout(mounts);
             config.StandardLoadouts = new[] { new StandardLoadout { Name = "Air superiority", FuelRatio = 1f,
                 loadout = new Loadout(new List<Loadout.Mount>(mounts)) } };
+            HuntsmanOptions.Presets(def);
             Plugin.Log.LogInfo($"Cold Front default loadout restored for {sets.Length} hardpoint sets");
             enabled = false;
         }

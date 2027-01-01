@@ -91,7 +91,8 @@ namespace NukeOps.NX
     // object of the scene, which each of them did up to ten times a second, now only checks that list now and then.
     internal static class LiveMissiles
     {
-        const float Every = .1f, Check = 5f;
+        const float Every = .1f, Check = 5f, Seldom = 80f;
+        static float gap = Check;
         static readonly List<Missile> list = new List<Missile>();
         static float at = -1f, checkAt;
         static bool search;
@@ -109,10 +110,12 @@ namespace NukeOps.NX
                 for (int i = 0; units != null && i < units.Count; i++)
                     if (units[i] is Missile m && m) list.Add(m);
                 if (now < checkAt) return list;
-                checkAt = now + Check;
+                checkAt = now + gap;
+                gap = Mathf.Min(gap * 2f, Seldom);
                 foreach (var m in Object.FindObjectsOfType<Missile>())
                 {
-                    if (m.disabled || m.timeSinceSpawn < 1f || list.Contains(m)) continue;
+                    if (m.disabled || m.timeSinceSpawn < 1f) continue;
+                    if (list.Contains(m)) { checkAt = float.PositiveInfinity; continue; }      // it is kept there: no need to ask again
                     search = true;      // a game version that keeps missiles out of the unit list: search as before
                     Plugin.Log.LogInfo("Missiles are not in the unit list on this game version; searching the scene instead");
                     break;

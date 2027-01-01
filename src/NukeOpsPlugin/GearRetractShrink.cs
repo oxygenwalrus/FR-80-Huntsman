@@ -16,6 +16,7 @@ namespace NukeOps.NX
     {
         static FieldInfo fFold, fBumpStop, fUnsprung, fTravel, fWheelR, fCompression, fJoints;
         static MethodInfo mUpdateMoving, mJointUpdate;
+        static AccessTools.FieldRef<LandingGear, float> foldOf, compressionOf;
         static bool reflected;
 
         sealed class Entry
@@ -48,6 +49,8 @@ namespace NukeOps.NX
             mUpdateMoving = t.GetMethod("UpdateMovingParts", F);
             var ikType = t.GetNestedType("IKJoint", F);
             if (ikType != null) mJointUpdate = ikType.GetMethod("Update", F);
+            if (fFold != null) foldOf = AccessTools.FieldRefAccess<LandingGear, float>(fFold);
+            if (fCompression != null) compressionOf = AccessTools.FieldRefAccess<LandingGear, float>(fCompression);
         }
 
         internal static void Attach(Component owner)
@@ -123,7 +126,7 @@ namespace NukeOps.NX
             {
                 var e = entries[i];
                 if (e.gear == null || e.bumpStop == null || e.unsprung == null) continue;
-                float f = (float)fFold.GetValue(e.gear);
+                float f = foldOf(e.gear);
                 float t = e.foldEnd <= 0f ? (f > 0f ? 1f : 0f) : Mathf.Clamp01(f / e.foldEnd);
                 float shrink = e.shrinkMeters * t;
                 if (shrink <= 0.0001f)
@@ -131,7 +134,7 @@ namespace NukeOps.NX
                     e.lastShrink = 0f;
                     continue;
                 }
-                float comp = fCompression != null ? (float)fCompression.GetValue(e.gear) : 0f;
+                float comp = compressionOf != null ? compressionOf(e.gear) : 0f;
                 float dist = e.travel - e.wheelRadius - Mathf.Max(comp, shrink);
                 e.unsprung.position = e.bumpStop.position - e.unsprung.up * dist;
 
@@ -160,7 +163,7 @@ namespace NukeOps.NX
     {
         internal static void Apply(Harmony harmony)
         {
-            var aircraft = AccessTools.TypeByName("Aircraft");
+            var aircraft = global::NukeOps.NX.GameTypes.Named("Aircraft");
             var awake = aircraft != null ? AccessTools.Method(aircraft, "Awake") : null;
             if (awake == null) { Plugin.Log.LogError("Gear retract shrink: Aircraft.Awake not found"); return; }
             harmony.Patch(awake, postfix: new HarmonyMethod(typeof(GearRetractShrinkPatch), nameof(AfterAwake)));
